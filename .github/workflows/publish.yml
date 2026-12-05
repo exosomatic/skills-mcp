@@ -63,13 +63,49 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-  publish-chart:
-    name: publish helm chart
-    # The chart's appVersion points at an image; publish it only once that image exists.
+  # The builder's signatures cover only the image's provenance and SBOM attestations, not the image itself.
+  # Sign the image index by digest so consumers can verify the image.
+  sign-image:
+    name: sign image
     needs: publish-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      DIGEST: ${{ needs.publish-image.outputs.digest }}
+    steps:
+      - name: Check the image digest
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Expected an image digest, got '$DIGEST'"
+            exit 1
+          fi
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign image
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      - name: Verify image signature
+        run: |
+          cosign verify \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$DIGEST" > /dev/null
+
+  publish-chart:
+    name: publish helm chart
+    # The chart's appVersion points at an image; publish it only once that image exists and is signed.
+    needs: sign-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,6 +113,7 @@ jobs:
         with:
           version: v4.3.2
       - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Lint chart
         run: helm lint charts/skills-mcp
       - name: Package chart
@@ -120,3 +157,23 @@ jobs:
           cat manifest.json
           jq -e '.annotations["org.opencontainers.image.title"] == "skills-mcp"
             and .annotations["org.opencontainers.image.source"] != null' manifest.json
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign and verify chart
+        env:
+          CHART_VERSION: ${{ steps.package.outputs.chart_version }}
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/skills-mcp"
+          digest="$(oras resolve "$ref:$CHART_VERSION")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Expected a chart digest, got '$digest'"
+            exit 1
+          fi
+          cosign sign --yes "$ref@$digest"
+          cosign verify \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$ref@$digest" > /dev/null

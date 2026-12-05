@@ -27,6 +27,19 @@ with `-v /srv/skills:/data`; it must be writable by UID 65532.
 Skills are created through the management API. Once the API is running, see [API](../skills/api.md) for the
 endpoints.
 
+## Verifying the image
+
+The publish workflow signs each image with [Sigstore](https://www.sigstore.dev/) keyless signing. Check the
+signature with [cosign](https://docs.sigstore.dev/cosign/installation/) before you run an image. The signer
+must be this repository's publish workflow:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/exosomatic/skills-mcp/\.github/workflows/publish\.yml@refs/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/exosomatic/skills-mcp:1.2.3
+```
+
 ## Deploying with Compose
 
 The quickest way to run the stack is one command. It starts Postgres and Garage (S3-compatible storage, set with `CONTENT_BACKEND=s3`), runs
