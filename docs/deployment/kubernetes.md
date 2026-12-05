@@ -13,7 +13,16 @@ Migrations run while the previous pods still serve, so every schema change must 
 as well as the new one. Add columns and tables in one release, and remove old ones in a later release once
 nothing reads them.
 
-The publish workflow also pushes the chart to `oci://ghcr.io/exosomatic/charts/skills-mcp`.
+The publish workflow also pushes the chart to `oci://ghcr.io/exosomatic/charts/skills-mcp`, signed with
+Sigstore. To check the signature before you install, run cosign with the same identity as the
+[Docker](docker.md#verifying-the-image) page:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/exosomatic/skills-mcp/\.github/workflows/publish\.yml@refs/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/exosomatic/charts/skills-mcp:1.2.3
+```
 
 ## Database
 
