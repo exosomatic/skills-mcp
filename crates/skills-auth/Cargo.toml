@@ -1,0 +1,24 @@
+[package]
+name = "skills-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Trust in an identity provider (OIDC JWTs), and browser sessions over it."
+
+[dependencies]
+async-trait = "0.1.92"
+aws-lc-rs = "1.19.0"
+base64 = "0.23.1"
+http = "1"
+jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+skills-core = { version = "0.1.0", path = "../skills-core" }
+tracing = "0.1.44"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["macros", "rt"] }

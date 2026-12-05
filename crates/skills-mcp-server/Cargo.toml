@@ -1,0 +1,23 @@
+[package]
+name = "skills-mcp-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The MCP server for agent skills, built on rmcp. Reads skills through a SkillSource."
+
+[dependencies]
+base64 = "0.23.1"
+opentelemetry = "0.33"
+# `default-features = false` drops rmcp's `chrono` feature, which is unmaintained (RUSTSEC-2026-0543).
+rmcp = { version = "3.12.1", default-features = false, features = ["base64", "server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+skills-core = { version = "0.1.0", path = "../skills-core" }
+tracing = "0.1.44"
+
+[dev-dependencies]
+async-trait = "=0.1.92"
+rmcp = { version = "=3.12.1", default-features = false, features = ["base64", "client", "server", "macros"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", "io-util"] }

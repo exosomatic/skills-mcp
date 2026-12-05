@@ -1,0 +1,45 @@
+skills-mcp {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}".
+
+{{- if not .Values.otel.endpoint }}
+
+NOTE: OpenTelemetry export is off. Set otel.endpoint to an OTLP receiver to turn it on.
+{{- end }}
+
+Check the rollout:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "skills-mcp.fullname" . }}
+
+Open the API on your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "skills-mcp.fullname" . }} 8080:{{ .Values.service.port }}
+
+Then browse to http://localhost:8080/docs (Swagger UI) or check http://localhost:8080/readyz.
+
+{{- if .Values.httpRoute.enabled }}
+
+The HTTPRoute is attached to {{ range .Values.httpRoute.parentRefs }}{{ .name }} {{ end }}for: {{ range .Values.httpRoute.hostnames }}{{ . }} {{ end }}
+{{- end }}
+
+{{- if .Values.postgresql.enabled }}
+
+The bundled Postgres runs as a single instance in {{ include "skills-mcp.postgresName" . }}.
+{{- if .Values.postgresql.persistence.enabled }} Its data volume is kept when the release is uninstalled.{{- else }} persistence is disabled, so its data is lost when the pod is.{{- end }}
+{{- end }}
+
+Database migrations run as a Helm hook. To see the result:
+
+  kubectl -n {{ .Release.Namespace }} get jobs -l app.kubernetes.io/component=migrate
+
+{{- if .Values.bootstrapKey.enabled }}
+
+A first API key, {{ .Values.bootstrapKey.name | quote }}, is created by a Job. Read the key once, then delete the Job:
+
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "skills-mcp.fullname" . }}-bootstrap-key
+  kubectl -n {{ .Release.Namespace }} delete job {{ include "skills-mcp.fullname" . }}-bootstrap-key
+
+Until the Job has run, the API pods restart, since the server needs a key or an identity provider to start.
+{{- else }}
+
+The server needs an API key or an identity provider before it starts. Set bootstrapKey.enabled, or create a key
+against this release's database. See docs/deployment/auth.md.
+{{- end }}

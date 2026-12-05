@@ -1,0 +1,19 @@
+{{- if .Values.observability.grafanaDashboard.enabled }}
+# Grafana dashboard for the API. The dashboard sidecar loads ConfigMaps that carry its selector label
+# (grafana_dashboard="1" by default). The dashboard itself lives in files/dashboard.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "skills-mcp.fullname" . }}-dashboard
+  labels:
+    {{- include "skills-mcp.labels" . | nindent 4 }}
+    {{- with .Values.observability.grafanaDashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{ .Values.observability.grafanaDashboard.sidecarLabel }}: {{ .Values.observability.grafanaDashboard.sidecarLabelValue | quote }}
+  annotations:
+    grafana_folder: {{ .Values.observability.grafanaDashboard.folder | quote }}
+data:
+  skills-mcp.json: |
+    {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+{{- end }}

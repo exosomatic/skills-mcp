@@ -1,0 +1,14 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+# Alert rules for the API. The rules live in files/alerts.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "skills-mcp.fullname" . }}
+  labels:
+    {{- include "skills-mcp.labels" . | nindent 4 }}
+    {{- with .Values.observability.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+{{- end }}

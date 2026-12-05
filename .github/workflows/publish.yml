@@ -1,0 +1,122 @@
+name: Publish
+
+# Publishes the image and the Helm chart to GitHub Container Registry on pushes to main and on version tags.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: publish docs to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx zensical==0.1.5 build --clean
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  publish-image:
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    uses: docker/github-builder/.github/workflows/build.yml@484676bccc2a2e573625b1b506d935e1224ee334 # v1.21.0
+    with:
+      output: image
+      push: true
+      context: .
+      file: ./Dockerfile
+      platforms: linux/amd64,linux/arm64
+      meta-images: ghcr.io/${{ github.repository }}
+      meta-tags: |
+        type=ref,event=branch
+        type=semver,pattern={{version}}
+        type=semver,pattern={{major}}.{{minor}}
+        type=sha
+      source-date-epoch: commit
+      set-meta-labels: true
+      set-meta-annotations: true
+      annotations: |
+        org.opencontainers.image.title=skills-mcp
+        org.opencontainers.image.description=Serve agent skills over MCP and a management API, backed by Postgres.
+        org.opencontainers.image.licenses=Apache-2.0
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-chart:
+    name: publish helm chart
+    # The chart's appVersion points at an image; publish it only once that image exists.
+    needs: publish-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - name: Lint chart
+        run: helm lint charts/skills-mcp
+      - name: Package chart
+        id: package
+        run: |
+          chart_version="$(awk '/^version:/ {print $2}' charts/skills-mcp/Chart.yaml)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # Release: chart and image both use the tag version.
+            chart_version="${GITHUB_REF_NAME#v}"
+            app_version="$chart_version"
+          else
+            # Main: a unique pre-release per commit. The image has a matching sha-<short> tag.
+            short_sha="${GITHUB_SHA::7}"
+            chart_version="${chart_version}-sha-${short_sha}"
+            app_version="sha-${short_sha}"
+          fi
+          helm package charts/skills-mcp \
+            --version "$chart_version" \
+            --app-version "$app_version" \
+            --destination "$RUNNER_TEMP"
+          echo "chart_file=$RUNNER_TEMP/skills-mcp-$chart_version.tgz" >> "$GITHUB_OUTPUT"
+          echo "chart_version=$chart_version" >> "$GITHUB_OUTPUT"
+      - name: Push chart
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHART_FILE: ${{ steps.package.outputs.chart_file }}
+          CHART_VERSION: ${{ steps.package.outputs.chart_version }}
+        run: |
+          echo "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          helm push "$CHART_FILE" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+      - name: Verify OCI annotations
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHART_VERSION: ${{ steps.package.outputs.chart_version }}
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/skills-mcp:${CHART_VERSION}"
+          echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          oras manifest fetch --pretty "$ref" > manifest.json
+          cat manifest.json
+          jq -e '.annotations["org.opencontainers.image.title"] == "skills-mcp"
+            and .annotations["org.opencontainers.image.source"] != null' manifest.json

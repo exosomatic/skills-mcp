@@ -1,0 +1,64 @@
+# Prometheus alerting rules for skills-mcp. The metric names are the OpenTelemetry names after the
+# usual Prometheus translation (dots become underscores, units and `_total` are appended), which is
+# what the OpenTelemetry Collector's Prometheus exporter produces. Adjust the names if your pipeline
+# translates them differently.
+#
+# The chart wraps these rules in a PrometheusRule when observability.prometheusRule.enabled is set.
+groups:
+  - name: skills-mcp
+    rules:
+      - alert: SkillsApiHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 latency above 500 ms on {{ $labels.http_route }}"
+      - alert: SkillsApiErrorRate
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            / sum(rate(http_server_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "More than 1% of API requests fail with a 5xx"
+      - alert: SkillsMcpProtocolErrors
+        expr: sum(rate(skills_mcp_tool_calls_total{outcome="protocol_error"}[5m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "MCP tool calls are failing at the protocol level"
+      - alert: SkillsObjectStorageErrors
+        expr: sum(rate(skills_blob_operation_duration_seconds_count{outcome="error"}[5m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Object storage operations are failing"
+      - alert: SkillsCircuitOpen
+        expr: sum(rate(skills_blob_circuit_rejected_total[5m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The object storage circuit breaker is open; writes and reads are failing fast"
+      - alert: SkillsStoreLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, skills_store_operation) (rate(skills_store_operation_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 of store operation {{ $labels.skills_store_operation }} above 500 ms"
+      - alert: SkillsDbPoolWaiting
+        expr: max(db_client_connection_pending_requests) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Requests are queuing for database connections; raise DATABASE_POOL_SIZE or add replicas"
+      - alert: SkillsDbPoolWaitHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(db_client_connection_wait_time_seconds_bucket[5m]))) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 wait for a database connection above 100 ms"

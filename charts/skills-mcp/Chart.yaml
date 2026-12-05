@@ -1,0 +1,21 @@
+apiVersion: v2
+name: skills-mcp
+description: Serve agent skills over MCP and a management API, backed by Postgres.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.23.0-0"
+home: https://github.com/exosomatic/skills-mcp
+sources:
+  - https://github.com/exosomatic/skills-mcp
+keywords:
+  - skills
+  - mcp
+  - postgres
+# Copied onto the OCI manifest when the chart is pushed to a registry.
+annotations:
+  org.opencontainers.image.title: skills-mcp
+  org.opencontainers.image.description: Serve agent skills over MCP and a management API, backed by Postgres.
+  org.opencontainers.image.licenses: Apache-2.0
+  org.opencontainers.image.source: https://github.com/exosomatic/skills-mcp
+  org.opencontainers.image.documentation: https://github.com/exosomatic/skills-mcp/tree/main/docs/deployment/kubernetes.md

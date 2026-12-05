@@ -1,0 +1,20 @@
+{{- if and (eq .Values.content.backend "filesystem") (not .Values.content.filesystem.existingClaim) }}
+{{- include "skills-mcp.validate" . }}
+# Holds skill file content with the filesystem backend. The API and the gc-content job mount it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "skills-mcp.contentClaimName" . | quote }}
+  labels:
+    {{- include "skills-mcp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: content
+spec:
+  accessModes:
+    - {{ .Values.content.filesystem.accessMode | quote }}
+  {{- with .Values.content.filesystem.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.content.filesystem.size | quote }}
+{{- end }}

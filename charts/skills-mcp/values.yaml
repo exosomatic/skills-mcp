@@ -1,0 +1,234 @@
+# Default values for skills-mcp.
+#
+# Secrets are never set in this file. Create them first and reference them:
+#
+#   kubectl create secret generic skills-db --from-literal=DATABASE_URL='postgres://user:pass@host:5432/skills'
+
+image:
+  repository: ghcr.io/exosomatic/skills-mcp
+  # Pin a version (for example "0.1.0") or a sha-<commit> tag. Empty uses the chart's appVersion.
+  # The image has no "latest" tag.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+# Seconds pods get after SIGTERM to finish in-flight requests. It must cover a request that retries
+# against S3 (see s3.requestTimeoutSeconds and s3.retries).
+terminationGracePeriodSeconds: 60
+
+database:
+  # Required. A Secret in the release namespace holding the Postgres connection URL.
+  existingSecret: ""
+  # Key inside that Secret.
+  existingSecretKey: DATABASE_URL
+  # Connections each pod keeps open to Postgres, and how long a request waits for one.
+  poolSize: 8
+  poolTimeoutSeconds: 5
+
+# Optional Postgres in the same release. Use it for evaluation and small installs: it runs a single
+# instance, and it doesn't back itself up. Leave it disabled and set database.existingSecret to use
+# a managed database.
+postgresql:
+  enabled: false
+  image:
+    repository: docker.io/library/postgres
+    tag: "19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
+    pullPolicy: IfNotPresent
+  database: skills
+  username: skills
+  # Optional. A Secret with a POSTGRES_PASSWORD key. When empty, the chart generates a password and
+  # keeps it across upgrades (the generated value is only kept when the chart is installed with Helm).
+  existingSecret: ""
+  persistence:
+    enabled: true
+    storageClass: ""
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+migrations:
+  # Run `skills-mcp migrate` as a Helm pre-install/pre-upgrade hook before the new pods start.
+  # Disable it only if you migrate some other way.
+  enabled: true
+  backoffLimit: 3
+
+# Alerts and a Grafana dashboard for the metrics the API exports. They need the Prometheus Operator
+# (PrometheusRule) and Grafana's dashboard sidecar, which loads ConfigMaps labelled
+# grafana_dashboard="1". See docs/deployment/observability.md.
+observability:
+  prometheusRule:
+    enabled: false
+    # Extra labels for the PrometheusRule, such as the label your Prometheus selects rules by.
+    labels: {}
+  grafanaDashboard:
+    enabled: false
+    # Folder for the dashboard in Grafana.
+    folder: skills-mcp
+    # The dashboard sidecar loads ConfigMaps that carry this label. Change it if your Grafana selects
+    # on a different label or value.
+    sidecarLabel: grafana_dashboard
+    sidecarLabelValue: "1"
+    # Extra labels for the ConfigMap, such as the ones your Grafana instance selects by.
+    labels: {}
+
+# OpenTelemetry export (traces, metrics and logs over OTLP/HTTP). See docs/deployment/observability.md.
+otel:
+  # Base URL of the OTLP/HTTP receiver, e.g. http://otel-collector.observability:4318.
+  # Empty disables export; logs still go to stderr.
+  endpoint: ""
+  serviceName: skills-mcp
+  # Optional Secret holding OTEL_EXPORTER_OTLP_HEADERS, e.g. an auth header for a hosted backend.
+  headersExistingSecret: ""
+  headersExistingSecretKey: OTEL_EXPORTER_OTLP_HEADERS
+
+# Extra environment variables for the API container, as standard container env entries.
+extraEnv: []
+
+# Sign-in and API keys. The server refuses to start without an active API key or an identity provider.
+# See docs/deployment/auth.md for the setup.
+auth:
+  # Address users open, such as https://skills.example.com. Browser sign-in and its cookies need it.
+  publicUrl: ""
+  # Seconds a browser session lasts before the user signs in again.
+  sessionTtlSeconds: 43200
+  # Secret holding the values below that must stay out of the chart values: the encryption key, and
+  # the client secret if the provider client is confidential. Required with oidc.clientId.
+  existingSecret: ""
+  # Key in existingSecret that holds AUTH_ENCRYPTION_KEY (32 bytes, base64).
+  encryptionKeyKey: AUTH_ENCRYPTION_KEY
+  # Key in existingSecret that holds AUTH_OIDC_CLIENT_SECRET. Empty for a public client.
+  clientSecretKey: ""
+  oidc:
+    # Issuer URL of the identity provider. Setting it accepts its JWT access tokens.
+    issuer: ""
+    # Audience the server accepts. Required with issuer.
+    audience: ""
+    # Empty means the jwks_uri from the issuer's discovery document.
+    jwksUrl: ""
+    # Client ID for browser sign-in. Setting it needs auth.publicUrl and auth.existingSecret.
+    clientId: ""
+    scopeClaim: scope
+    readScope: skills:read
+    writeScope: skills:write
+
+# Host names MCP clients may send in the Host header, such as skills.example.com. Empty accepts any Host
+# header, because the pods bind to all interfaces, so set this in production.
+allowedHosts: []
+
+# Creates the first API key after install, so the server can start on a fresh release. The Job prints
+# the key once: copy it with `kubectl logs job/<release>-skills-mcp-bootstrap-key`, then delete the Job.
+bootstrapKey:
+  enabled: false
+  name: admin
+  # Each entry is "read" or "write".
+  scopes:
+    - read
+    - write
+
+# Where skill file content is stored. "filesystem" (default) keeps it in a volume mounted into the pods.
+# "s3" uses an S3 bucket, configured below. Metadata stays in Postgres. See docs/deployment/kubernetes.md.
+content:
+  backend: filesystem
+  filesystem:
+    # Directory inside the pods that holds content.
+    mountPath: /data
+    # Optional. An existing PersistentVolumeClaim to use. Empty makes the chart create one. With more
+    # than one replica, the claim needs ReadWriteMany, because every pod mounts it.
+    existingClaim: ""
+    accessMode: ReadWriteOnce
+    # Empty uses the cluster's default StorageClass.
+    storageClass: ""
+    size: 10Gi
+
+# Used when content.backend is s3.
+s3:
+  # Required with content.backend s3. The bucket that holds skill file content.
+  bucket: ""
+  # Endpoint of an S3-compatible service, e.g. http://garage.storage.svc:3900. Empty uses AWS.
+  endpoint: ""
+  region: us-east-1
+  # Address buckets by path. Implied when endpoint is set.
+  pathStyle: false
+  # Optional. A Secret in the release namespace with the access key pair. When empty, the pods use
+  # the AWS default credential chain (for example IAM roles for service accounts).
+  existingSecret: ""
+  accessKeyIdKey: AWS_ACCESS_KEY_ID
+  secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
+  # Longest one S3 request may take, and how many times a transient failure is retried.
+  requestTimeoutSeconds: 10
+  retries: 2
+
+# Deletes content that no skill file references, once a day. Content younger than minAgeSeconds is
+# kept, in case a write is in progress.
+gc:
+  enabled: true
+  schedule: "17 3 * * *"
+  minAgeSeconds: 3600
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Gateway API route to the Service. It needs the HTTPRoute CRD (gateway.networking.k8s.io/v1) and an
+# existing Gateway to attach to. The chart doesn't create the Gateway or TLS certificates.
+httpRoute:
+  enabled: false
+  annotations: {}
+  labels: {}
+  # Gateways this route attaches to. Required when enabled.
+  parentRefs:
+    - name: ""
+      namespace: ""
+      # Optional. Limits the attachment to one listener.
+      sectionName: ""
+  hostnames:
+    - skills.example.com
+  # Path matches for the route. Each type is PathPrefix or Exact.
+  paths:
+    - type: PathPrefix
+      value: /
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# The image runs as UID 65532 (distroless nonroot). The numeric UID lets kubelet verify runAsNonRoot.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  # Gives the pods write access to a mounted volume (the filesystem content backend).
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

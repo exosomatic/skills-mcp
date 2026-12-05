@@ -1,0 +1,79 @@
+{{- if .Values.bootstrapKey.enabled }}
+{{- include "skills-mcp.validate" . }}
+# Creates the first API key once, after install, so a fresh release can start. The key is printed to
+# the Job's log, so read it with `kubectl logs job/<name>`, store it, then delete the Job. It is not
+# re-run on upgrade, since the key already exists then.
+#
+# It runs after the migrations (weight 0 on the same hook), and like them it uses no ServiceAccount.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-bootstrap-key" (include "skills-mcp.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "skills-mcp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bootstrap-key
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "skills-mcp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: bootstrap-key
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.postgresql.enabled }}
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ printf "%s:%s" .Values.postgresql.image.repository .Values.postgresql.image.tag | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          command: ["sh", "-c", "until pg_isready -d \"$DATABASE_URL\"; do sleep 2; done"]
+          env:
+            {{- include "skills-mcp.env" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: bootstrap-key
+          image: {{ include "skills-mcp.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - keys
+            - create
+            - --name
+            - {{ .Values.bootstrapKey.name | quote }}
+            {{- range .Values.bootstrapKey.scopes }}
+            - --scope
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            {{- include "skills-mcp.env" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

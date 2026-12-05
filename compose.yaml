@@ -1,0 +1,89 @@
+# A released version, so runs never pull an untested build. Bump it with each release.
+x-skills-image: &skills-image ghcr.io/exosomatic/skills-mcp:0.1.0
+
+services:
+  db:
+    image: docker.io/library/postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    environment:
+      POSTGRES_USER: skills
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run the quick start to create .env}
+      POSTGRES_DB: skills
+    ports:
+      # Loopback only: the password is the well-known dev one.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skills -d skills"]
+      interval: 2s
+      retries: 30
+
+  # Object storage for skill file content (Garage, an S3-compatible service). Run
+  # `just s3-setup` once after starting it to create the bucket and the dev key.
+  garage:
+    image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    container_name: skills-garage
+    volumes:
+      - ./deploy/garage/garage.toml:/etc/garage.toml:ro
+      - garagedata:/var/lib/garage
+    ports:
+      - "127.0.0.1:3900:3900"
+    healthcheck:
+      test: ["CMD", "/garage", "-c", "/etc/garage.toml", "status"]
+      interval: 5s
+      retries: 30
+
+  # Provisions Garage through its admin API: layout, the S3 key from .env, the bucket and its access.
+  # Runs once per `up`; it is safe to repeat. The api starts after it completes.
+  garage-init:
+    image: docker.io/curlimages/curl:8.23.0
+    command: ["sh", "/init.sh"]
+    volumes:
+      - ./deploy/garage/init.sh:/init.sh:ro
+    environment:
+      GARAGE_ADMIN_URL: http://garage:3903
+      GARAGE_ADMIN_TOKEN: dev-only-admin-token
+      S3_BUCKET: skills
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?run the quick start to create .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?run the quick start to create .env}
+    depends_on:
+      garage:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    image: *skills-image
+    command: ["migrate"]
+    environment:
+      DATABASE_URL: postgres://skills:${POSTGRES_PASSWORD:?run the quick start to create .env}@db:5432/skills
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: *skills-image
+    command: ["api", "--bind", "0.0.0.0:8080"]
+    environment:
+      DATABASE_URL: postgres://skills:${POSTGRES_PASSWORD:?run the quick start to create .env}@db:5432/skills
+      # Object storage: the dev key that `just s3-setup` imports. Not for production.
+      # The API stores content in the filesystem by default; this stack uses Garage instead.
+      CONTENT_BACKEND: s3
+      S3_BUCKET: skills
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?run the quick start to create .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?run the quick start to create .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      garage-init:
+        condition: service_completed_successfully
+    ports:
+      # Loopback only. Requests need an API key; create one with `skills-mcp keys create`.
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  garagedata:
