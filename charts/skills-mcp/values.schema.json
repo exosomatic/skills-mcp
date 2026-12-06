@@ -129,6 +129,9 @@
         "backoffLimit": {
           "type": "integer",
           "minimum": 0
+        },
+        "afterInstall": {
+          "type": "boolean"
         }
       }
     },

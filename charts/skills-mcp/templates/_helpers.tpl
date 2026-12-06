@@ -109,7 +109,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/* Hooks: with bundled Postgres the database is a regular resource, which exists only after
      pre-install hooks run, so the migration waits for it as a post-install hook. */}}
 {{- define "skills-mcp.migrateHook" -}}
-{{- if .Values.postgresql.enabled -}}
+{{- if or .Values.postgresql.enabled .Values.migrations.afterInstall -}}
 post-install,pre-upgrade
 {{- else -}}
 pre-install,pre-upgrade

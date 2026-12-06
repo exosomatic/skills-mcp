@@ -15,6 +15,10 @@ nothing reads them.
 
 The publish workflow also pushes the chart to `oci://ghcr.io/exosomatic/charts/skills-mcp`.
 
+With an external database created by the same GitOps sync (for example a CloudNativePG `Cluster`), set
+`migrations.afterInstall=true`. The first-install migration then runs after the release is created, not before,
+so it can't wait forever for a database the release is about to make. Upgrades still migrate before the new pods start.
+
 ## Database
 
 Use an external database, or the bundled one for evaluation.
