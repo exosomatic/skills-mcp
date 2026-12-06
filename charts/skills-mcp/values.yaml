@@ -56,9 +56,14 @@ postgresql:
       memory: 1Gi
 
 migrations:
-  # Run `skills-mcp migrate` as a Helm pre-install/pre-upgrade hook before the new pods start.
-  # Disable it only if you migrate some other way.
+  # Run `skills-mcp migrate` as a Helm hook before the new pods start. Disable it only if you
+  # migrate some other way.
   enabled: true
+  # Run the first-install migration after the release is created, instead of before it. Needed
+  # when the database is created by something in the same release or sync, such as a CloudNativePG
+  # Cluster applied by GitOps: a pre-install hook would wait for a database that can't exist yet.
+  # Bundled Postgres already runs after install. Upgrades always run before the new pods start.
+  afterInstall: false
   backoffLimit: 3
 
 # Alerts and a Grafana dashboard for the metrics the API exports. They need the Prometheus Operator
