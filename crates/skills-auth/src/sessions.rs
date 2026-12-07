@@ -269,7 +269,7 @@ impl Sessions {
             .exchange_code(code, &verifier, &self.callback_url())
             .await?;
         let verified = oidc
-            .verify(&tokens.access_token)
+            .verify_browser_token(&tokens.access_token)
             .await
             .map_err(|e| format!("the provider's access token was refused: {e}"))?;
 
@@ -366,7 +366,7 @@ impl Sessions {
             }
         };
         let oidc = self.oidc.as_ref().ok_or("no provider")?;
-        let verified = match oidc.verify(&tokens.access_token).await {
+        let verified = match oidc.verify_browser_token(&tokens.access_token).await {
             Ok(verified) => verified,
             Err(_) => return self.end_failed_refresh(hash).await,
         };
