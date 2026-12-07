@@ -85,6 +85,26 @@ pub struct CallbackQuery {
     pub error: Option<String>,
 }
 
+/// Redirects to `next` with the session cookie and the cleared sign-in cookie. Both are `Set-Cookie`
+/// headers and must be appended: a `[(name, value); N]` array would replace the first one with the
+/// second, so the session cookie would never reach the browser.
+fn signed_in_response(next: &str, session: HeaderValue, clear: HeaderValue) -> Response {
+    let mut response = (
+        StatusCode::SEE_OTHER,
+        [
+            (
+                header::LOCATION,
+                HeaderValue::from_str(next).unwrap_or(HeaderValue::from_static("/")),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+    )
+        .into_response();
+    response.headers_mut().append(header::SET_COOKIE, session);
+    response.headers_mut().append(header::SET_COOKIE, clear);
+    response
+}
+
 /// The identity provider returns here after the user signs in. Sets the session cookie and redirects
 /// to the page they asked for. A failed sign-in redirects to the sign-in page with a reason.
 #[utoipa::path(
@@ -117,19 +137,7 @@ pub async fn callback(
         return Ok(redirect_with_cookie("/sign-in?error=failed", clear));
     }
     match sessions.finish_login(&code, &state_param).await {
-        Ok((id, next)) => Ok((
-            StatusCode::SEE_OTHER,
-            [
-                (
-                    header::LOCATION,
-                    HeaderValue::from_str(&next).unwrap_or(HeaderValue::from_static("/")),
-                ),
-                (header::SET_COOKIE, sessions.set_cookie(&id)),
-                (header::SET_COOKIE, clear),
-                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            ],
-        )
-            .into_response()),
+        Ok((id, next)) => Ok(signed_in_response(&next, sessions.set_cookie(&id), clear)),
         Err(e) => {
             tracing::warn!(error = %e, "sign-in failed");
             Ok(redirect_with_cookie("/sign-in?error=failed", clear))
@@ -246,4 +254,24 @@ pub async fn key_session(
         Json(PrincipalDto::from(principal)),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_in_response_sends_the_session_cookie_and_the_clear() {
+        let session = HeaderValue::from_static("__Host-skills_session=abc; Path=/");
+        let clear = HeaderValue::from_static("__Host-skills_login_state=; Max-Age=0");
+        let response = signed_in_response("/", session.clone(), clear.clone());
+        let cookies: Vec<_> = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(cookies, vec![session, clear]);
+        assert_eq!(response.headers()[header::LOCATION], "/");
+    }
 }
