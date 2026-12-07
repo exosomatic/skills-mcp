@@ -14,11 +14,23 @@ RUN pnpm run build
 # (pq-sys `bundled`), so the runtime image needs no shared libraries beyond glibc.
 FROM docker.io/library/rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS build
 WORKDIR /src
+# Compile the dependencies first, from stub sources, in a layer that stays cached while only
+# the workspace's own code changes. CI exports these layers (`cache: true`); a BuildKit cache
+# mount would not survive between runs. build.rs and the migrations are read by the real build only.
+COPY --parents Cargo.toml Cargo.lock crates/*/Cargo.toml ./
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    for dir in crates/*/; do \
+      mkdir -p "${dir}src" && echo 'pub fn stub() {}' > "${dir}src/lib.rs"; \
+    done \
+    && echo 'fn main() {}' > crates/skills-mcp/src/main.rs \
+    && echo 'fn main() {}' > crates/skills-mcp/build.rs \
+    && cargo build --release --locked -p skills-mcp
 COPY . .
 COPY --from=ui /ui/build /src/ui/build
+# Touch the real sources so they are newer than the stub build artifacts, or Cargo would keep them.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p skills-mcp \
+    find crates -type f -exec touch {} + \
+    && cargo build --release --locked -p skills-mcp \
     && mkdir -p /out/data \
     && cp target/release/skills-mcp /out/skills-mcp \
     && chown 65532:65532 /out/data
