@@ -152,8 +152,10 @@ jobs:
           dockerfile: Dockerfile
           failure-threshold: warning
 
+  # On pushes to main, publish.yml builds the same image, so only pull requests build it here.
   build:
     name: container build
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
       id-token: write
@@ -163,3 +165,5 @@ jobs:
       context: .
       file: ./Dockerfile
       platforms: linux/amd64,linux/arm64
+      cache: true
+      cache-mode: max
