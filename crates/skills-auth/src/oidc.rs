@@ -303,6 +303,24 @@ impl OidcAuthenticator {
 
     /// Verifies a JWT access token and returns its caller and expiry.
     pub async fn verify(&self, bearer: &str) -> Result<Verified, AuthError> {
+        self.verify_for(bearer, &[self.config.audience.as_str()])
+            .await
+    }
+
+    /// Verifies a token this server got from its own browser sign-in. Authentik doesn't implement
+    /// RFC 8707 resource indicators, so it sets `aud` to the client ID rather than the MCP URL. The
+    /// client ID is this deployment's own, so such a token is accepted only on this path.
+    pub async fn verify_browser_token(&self, bearer: &str) -> Result<Verified, AuthError> {
+        let client_id = self
+            .browser
+            .as_ref()
+            .map(|browser| browser.client_id.as_str())
+            .ok_or(AuthError::Unauthenticated)?;
+        self.verify_for(bearer, &[self.config.audience.as_str(), client_id])
+            .await
+    }
+
+    async fn verify_for(&self, bearer: &str, audiences: &[&str]) -> Result<Verified, AuthError> {
         let header = decode_header(bearer).map_err(|_| AuthError::Unauthenticated)?;
         if !ALLOWED_ALGORITHMS.contains(&header.alg) {
             return Err(AuthError::Unauthenticated);
@@ -318,7 +336,7 @@ impl OidcAuthenticator {
         // that counts, so no leeway.
         validation.leeway = 0;
         validation.set_issuer(&[self.config.issuer.as_str()]);
-        validation.set_audience(&[self.config.audience.as_str()]);
+        validation.set_audience(audiences);
         validation.required_spec_claims = ["exp", "iss", "aud"]
             .iter()
             .map(|s| s.to_string())
@@ -628,6 +646,50 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg5y6/8MxTWCRrH+nR
         claims["iss"] = serde_json::json!("https://evil.example");
         let token = sign_es256(&claims, Some("test-key"));
         assert!(authenticator().authenticate(&token).await.is_err());
+    }
+
+    /// The test authenticator with browser sign-in configured for the client ID `skills-ui`.
+    fn browser_authenticator() -> OidcAuthenticator {
+        let mut auth = authenticator();
+        auth.config.client_id = Some("skills-ui".into());
+        auth.browser = Some(BrowserLogin {
+            issuer: ISSUER.into(),
+            client_id: "skills-ui".into(),
+            authorization_endpoint: "https://issuer.example/authorize".into(),
+            token_endpoint: "https://issuer.example/token".into(),
+            audience: AUDIENCE.into(),
+            scope: "openid offline_access".into(),
+        });
+        auth
+    }
+
+    #[tokio::test]
+    async fn browser_token_may_carry_the_client_id_as_audience() {
+        // Authentik sets aud to the client ID, since it doesn't implement RFC 8707 resources.
+        let mut claims = valid_claims();
+        claims["aud"] = serde_json::json!("skills-ui");
+        let token = sign_es256(&claims, Some("test-key"));
+        let verified = browser_authenticator()
+            .verify_browser_token(&token)
+            .await
+            .expect("client-ID audience accepted for browser tokens");
+        assert_eq!(verified.principal.name, "oidc:alice");
+        // The bearer path still requires the MCP audience.
+        assert!(browser_authenticator().verify(&token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn browser_token_with_an_unrelated_audience_is_refused() {
+        let mut claims = valid_claims();
+        claims["aud"] = serde_json::json!("someone-else");
+        let token = sign_es256(&claims, Some("test-key"));
+        assert!(
+            browser_authenticator()
+                .verify_browser_token(&token)
+                .await
+                .is_err()
+        );
+        assert!(browser_authenticator().verify(&token).await.is_err());
     }
 
     #[tokio::test]
