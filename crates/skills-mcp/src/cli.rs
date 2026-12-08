@@ -226,6 +226,21 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 3600)]
         min_age_secs: u64,
     },
+    /// Make the store match a directory of skills, such as a volume projected from ConfigMaps. Each
+    /// directory holding a `SKILL.md` is a skill. Creates and updates skills, and with `--prune`
+    /// deletes skills under the prefix that the directory no longer holds. Safe to re-run.
+    Sync {
+        /// Directory of skills to apply.
+        #[arg(long, env = "SYNC_DIR")]
+        dir: PathBuf,
+        /// Store path the directory's skills live under, such as `acme`. Empty means the top.
+        #[arg(long, env = "SYNC_PREFIX", default_value = "")]
+        prefix: String,
+        /// Delete skills under the prefix that the directory does not hold. A directory with no
+        /// skills is refused, so an empty mount cannot empty the store.
+        #[arg(long, env = "SYNC_PRUNE")]
+        prune: bool,
+    },
     /// Serve MCP over HTTP at `/mcp`.
     Serve(HttpOptions),
     /// Serve the management HTTP API (with Swagger UI at /docs), MCP at `/mcp`, and the web UI at `/`.

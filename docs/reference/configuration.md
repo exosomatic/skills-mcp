@@ -80,6 +80,16 @@ These apply when `CONTENT_BACKEND=s3`.
 | `S3_RETRIES` | `--s3-retries` | optional | Retries for a transient S3 failure (network error, 5xx, 429), with exponential backoff. Defaults to `2`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | none | yes, unless IAM or an AWS profile supplies credentials | Access key pair. The standard AWS credential chain is also used. |
 
+## Skill sync
+
+Used by the [`sync`](cli.md#sync) command. The Helm chart sets these from `skills.sync`.
+
+| Variable | Flag | Required | Purpose |
+|----------|------|----------|---------|
+| `SYNC_DIR` | `sync --dir` | yes | Directory of skills to apply. |
+| `SYNC_PREFIX` | `sync --prefix` | optional | Store path the skills live under. Empty means the top of the store. |
+| `SYNC_PRUNE` | `sync --prune` | optional | Set to `true` to delete skills under the prefix that the directory no longer holds. |
+
 ## Telemetry
 
 | Variable | Default | Purpose |
