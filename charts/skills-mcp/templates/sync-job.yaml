@@ -1,0 +1,121 @@
+{{- if .Values.skills.sync.enabled }}
+{{- include "skills-mcp.validate" . }}
+{{- if not .Values.skills.sync.sources }}
+{{- fail "skills.sync.sources must list at least one ConfigMap when skills.sync.enabled is set" }}
+{{- end }}
+# Runs `skills-mcp sync` after install and upgrade, once the migrations have run. It applies the skills
+# the ConfigMaps in skills.sync.sources hold, so a failed sync fails the release. Running it again with
+# the same ConfigMaps changes nothing.
+#
+# The ConfigMaps are projected into one read-only directory. With the filesystem content backend, the Job
+# also mounts the content volume, which is read-write-once. A Job on another node could not attach it, so
+# the Job prefers the node of an API pod.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-sync" (include "skills-mcp.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "skills-mcp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sync
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    skills-mcp.io/revision: {{ .Values.skills.sync.revision | quote }}
+spec:
+  backoffLimit: {{ .Values.skills.sync.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "skills-mcp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: sync
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if eq .Values.content.backend "filesystem" }}
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "skills-mcp.selectorLabels" . | nindent 20 }}
+      {{- end }}
+      {{- if .Values.postgresql.enabled }}
+      # The bundled database may still be starting, so wait for it before syncing.
+      initContainers:
+        - name: wait-for-postgres
+          image: {{ printf "%s:%s" .Values.postgresql.image.repository .Values.postgresql.image.tag | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          command: ["sh", "-c", "until pg_isready -d \"$DATABASE_URL\"; do sleep 2; done"]
+          env:
+            {{- include "skills-mcp.env" . | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: sync
+          image: {{ include "skills-mcp.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["sync"]
+          env:
+            {{- include "skills-mcp.env" . | nindent 12 }}
+            - name: SYNC_DIR
+              value: "/skills-source"
+            - name: SYNC_PREFIX
+              value: {{ .Values.skills.sync.prefix | quote }}
+            - name: SYNC_PRUNE
+              value: {{ .Values.skills.sync.prune | quote }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: skills-source
+              mountPath: /skills-source
+              readOnly: true
+            {{- if eq .Values.content.backend "filesystem" }}
+            - name: content
+              mountPath: {{ .Values.content.filesystem.mountPath | quote }}
+            {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: skills-source
+          projected:
+            sources:
+              {{- range .Values.skills.sync.sources }}
+              - configMap:
+                  name: {{ .configMap | quote }}
+                  items:
+                    {{- range .items }}
+                    - key: {{ .key | quote }}
+                      path: {{ .path | quote }}
+                    {{- end }}
+              {{- end }}
+        {{- if eq .Values.content.backend "filesystem" }}
+        - name: content
+          persistentVolumeClaim:
+            claimName: {{ include "skills-mcp.contentClaimName" . | quote }}
+        {{- end }}
+{{- end }}

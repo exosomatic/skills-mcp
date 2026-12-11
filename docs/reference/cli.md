@@ -16,6 +16,7 @@ skills-mcp [--database-url URL] <command>
 |---------|----------------|-----------------------|---------|
 | `migrate` | yes | no | Apply pending schema migrations and print how many ran. |
 | `gc-content [--min-age-secs N]` | yes | yes | Delete stored content that no file references. |
+| `sync --dir DIR [--prefix PREFIX] [--prune]` | yes | yes | Make the store match a directory of skills, such as ConfigMaps. See [Skills from ConfigMaps](../deployment/kubernetes.md#skills-from-configmaps). |
 | `api [--bind ADDR] [--allowed-host HOST] [--no-ui]` | yes | yes | Serve the [management API](../skills/api.md) and Swagger UI at `/docs`, [MCP](../skills/mcp.md) at `/mcp`, and the [web UI](../skills/ui.md) at `/`. |
 | `serve [--bind ADDR] [--allowed-host HOST]` | yes | yes | Serve [MCP](../skills/mcp.md) at `/mcp` only. |
 | `keys create --name NAME --scope read\|write\|admin ...` | yes | no | Create an API key and print it once. |
@@ -32,6 +33,23 @@ Run it before the first start and after each upgrade. It only applies migrations
 Deletes stored content that no skill file references. Objects are left alone for `--min-age-secs` (default
 `3600`), so an upload whose write is still committing is not removed. Failed writes leave such objects
 behind, and this command cleans them up. Run it on a schedule. The Helm chart runs it daily.
+
+## `sync`
+
+Makes the skills in a directory match the store. Each directory with a `SKILL.md` is a skill, at its path under
+`--prefix`. A subdirectory with its own `SKILL.md` is a nested skill, as in the [skill format](../skills/skill-format.md).
+New skills are created and changed files are written. A skill's files that are not in the directory are deleted, so
+the directory defines each skill in full. Running it again with the same directory changes nothing.
+
+| Option | Default | Environment variable | Purpose |
+|--------|---------|----------------------|---------|
+| `--dir DIR` | none, required | `SYNC_DIR` | Directory to apply. Symlinks are followed. Entries whose names start with `..` are skipped. |
+| `--prefix PREFIX` | empty | `SYNC_PREFIX` | Store path the skills live under, such as `acme`. Empty means the top of the store. |
+| `--prune` | off | `SYNC_PRUNE` | Delete skills under the prefix that the directory no longer holds. |
+
+The whole directory is checked before the first write, so one invalid skill changes nothing. `--prune` refuses a
+directory with no skills, so an empty mount cannot empty the store. Pruning runs first, because deleting a skill
+also deletes the skills nested below it. Changes record `sync` as their writer.
 
 ## `api`
 

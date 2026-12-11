@@ -83,7 +83,8 @@ database and content storage. Run `migrate` once per release, not per replica.
   server's `auth` module checks every request to the API and `/mcp` against them; `skills-auth` does the
   sign-in and session work behind it.
 - [Web UI](../skills/ui.md): a Svelte app in `ui/` that uses the API. The `api` command embeds its build.
-- [CLI](../reference/cli.md): the subcommands that start each interface.
+- [CLI](../reference/cli.md): the subcommands that start each interface, and `sync`, which applies a directory of
+  skills (such as ConfigMaps) through the same store traits the API uses.
 
 ## Going deeper
 

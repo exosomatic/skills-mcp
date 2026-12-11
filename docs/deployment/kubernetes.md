@@ -65,6 +65,64 @@ default credential chain, such as IAM roles for service accounts.
 The chart runs `gc-content` as a daily CronJob (`gc.schedule`). It deletes content that no skill references,
 and it uses the same volume or bucket as the API.
 
+## Skills from ConfigMaps
+
+Skills can live in ConfigMaps, so a GitOps tool applies them with the rest of the release. Set
+`skills.sync.enabled`, and the chart runs [`sync`](../reference/cli.md#sync) in a Job after install and upgrade.
+The ConfigMaps are the source of truth. Each skill they hold ends up with exactly their files, so a file added
+through the API or UI is deleted on the next sync, and a changed file is overwritten. With `skills.sync.prune`, skills
+under `skills.sync.prefix` that they no longer hold are deleted too.
+
+Each ConfigMap key becomes a file. Keys can't contain `/`, so each item names the path of its file, relative to
+the prefix:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: acme-skills
+data:
+  SKILL.md: |
+    ---
+    name: acme
+    description: Acme billing skills.
+    ---
+  refunds-SKILL.md: |
+    ---
+    name: refunds
+    description: Process billing refunds within policy.
+    ---
+  refunds-policy.md: |
+    Refunds are allowed within 30 days of purchase.
+```
+
+```yaml
+skills:
+  sync:
+    enabled: true
+    prefix: acme
+    prune: true
+    sources:
+      - configMap: acme-skills
+        items:
+          - key: SKILL.md
+            path: SKILL.md
+          - key: refunds-SKILL.md
+            path: refunds/SKILL.md
+          - key: refunds-policy.md
+            path: refunds/references/policy.md
+```
+
+This creates `acme` and the nested `acme/refunds`. The whole ConfigMap is limited to 1 MiB, so large skill files
+don't fit. Store those in the API instead.
+
+- A failed sync fails the release. Running it again with the same ConfigMaps changes nothing.
+- Helm runs the Job on install and upgrade. When only a ConfigMap changes, the chart may not upgrade, so change
+  `skills.sync.revision` in the same commit.
+- With `content.backend=filesystem`, the Job mounts the content volume too. A `ReadWriteOnce` volume attaches to one
+  node only. The Job prefers the node of an API pod, but it can't force it. If the Job waits in `ContainerCreating`,
+  use S3 or a `ReadWriteMany` claim.
+
 ## Routing and telemetry
 
 The chart can create an HTTPRoute (`httpRoute.enabled`). It expects an existing Gateway in
