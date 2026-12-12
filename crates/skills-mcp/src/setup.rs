@@ -99,7 +99,29 @@ pub(crate) fn http_state(
     jwt: Option<Arc<OidcAuthenticator>>,
     sessions: Option<Arc<Sessions>>,
 ) -> Result<(api::AppState, StreamableHttpServerConfig, SocketAddr), BoxError> {
-    let protected_resource = jwt.as_ref().map(|j| j.protected_resource()).transpose()?;
+    let oauth_proxy = match (
+        jwt.as_ref(),
+        sessions.as_ref(),
+        non_empty(opts.public_url.clone()),
+    ) {
+        (Some(oidc), Some(_), Some(public)) if oidc.browser_login().is_some() => {
+            let encoded = non_empty(opts.encryption_key.clone())
+                .ok_or("AUTH_ENCRYPTION_KEY is required for CIMD OAuth")?;
+            let issuer = reqwest::Url::parse(&public)?.origin().ascii_serialization();
+            Some(api::oauth::OAuthProxy::new(
+                Arc::new(store.clone()),
+                oidc.clone(),
+                skills_auth::secrets::Sealer::from_base64(&encoded)
+                    .map_err(std::io::Error::other)?,
+                issuer,
+            ))
+        }
+        _ => None,
+    };
+    let mut protected_resource = jwt.as_ref().map(|j| j.protected_resource()).transpose()?;
+    if let (Some(resource), Some(proxy)) = (protected_resource.as_mut(), oauth_proxy.as_ref()) {
+        resource.authorization_servers = vec![proxy.issuer().to_string()];
+    }
     let hosts = clean_hosts(&opts.allowed_hosts);
     let mcp_config = mcp_config(opts.bind, &hosts);
     let jwt: Option<Arc<dyn Authenticator>> = jwt.map(|j| j as Arc<dyn Authenticator>);
@@ -117,6 +139,7 @@ pub(crate) fn http_state(
         authenticator,
         sessions,
         protected_resource,
+        oauth_proxy,
     };
     Ok((state, mcp_config, opts.bind))
 }

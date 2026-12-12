@@ -59,7 +59,7 @@ pub struct OidcConfig {
 }
 
 /// Tokens from the provider's token endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TokenSet {
     pub access_token: String,
     /// Present when the provider issues one, for refreshing the access token.
@@ -249,6 +249,21 @@ impl Authenticator for OidcAuthenticator {
 }
 
 impl OidcAuthenticator {
+    /// Provider scope names represented by the verified permissions in `principal`.
+    pub fn granted_scope_names(&self, principal: &Principal) -> Vec<String> {
+        let mut names = Vec::new();
+        if principal.has(Scope::Read) {
+            names.push(self.config.read_scope.clone());
+        }
+        if principal.has(Scope::Write) {
+            names.push(self.config.write_scope.clone());
+        }
+        if principal.has(Scope::Admin) {
+            names.push(self.config.admin_scope.clone());
+        }
+        names
+    }
+
     /// The browser sign-in settings, or an error when browser sign-in is not configured.
     fn browser_or_err(&self) -> Result<&BrowserLogin, BoxError> {
         self.browser
