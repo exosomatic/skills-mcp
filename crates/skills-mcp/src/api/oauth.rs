@@ -3,17 +3,17 @@
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{collections::HashSet, io};
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use skills_auth::oidc::{OidcAuthenticator, TokenSet};
+use skills_auth::oidc::{OidcAuthenticator, TokenSet, pkce_challenge};
 use skills_auth::secrets::Sealer;
+use skills_core::BoxError;
 use skills_core::auth::{LoginRequest, SessionStore, hash_key};
 
 use super::AppState;
@@ -51,17 +51,61 @@ impl OAuthProxy {
     pub fn issuer(&self) -> &str {
         &self.issuer
     }
+}
 
-    fn seal<T: Serialize>(&self, value: &T, purpose: &str) -> Result<String, String> {
-        self.sealer.seal(
-            &serde_json::to_string(value).map_err(|e| e.to_string())?,
-            purpose,
+fn seal<T: Serialize>(sealer: &Sealer, value: &T, purpose: &str) -> Result<String, String> {
+    sealer.seal(
+        &serde_json::to_string(value).map_err(|e| e.to_string())?,
+        purpose,
+    )
+}
+
+fn open<T: for<'de> Deserialize<'de>>(
+    sealer: &Sealer,
+    value: &str,
+    purpose: &str,
+) -> Result<T, String> {
+    serde_json::from_str(&sealer.open(value, purpose)?).map_err(|e| e.to_string())
+}
+
+/// Stores a typed, encrypted, single-use value in the existing expiring login-request store.
+async fn store_one_time<T: Serialize>(
+    store: &dyn SessionStore,
+    sealer: &Sealer,
+    id: &str,
+    value: &T,
+    expires_at: i64,
+    purpose: &str,
+) -> Result<(), BoxError> {
+    let id_hash = hash_key(id);
+    let sealed = seal(sealer, value, &format!("{purpose}:{id_hash}")).map_err(io::Error::other)?;
+    store.purge_expired_sessions(now()).await?;
+    store
+        .create_login_request(
+            &id_hash,
+            &LoginRequest {
+                verifier: sealed,
+                next: String::new(),
+            },
+            expires_at,
         )
-    }
+        .await
+}
 
-    fn open<T: for<'de> Deserialize<'de>>(&self, value: &str, purpose: &str) -> Result<T, String> {
-        serde_json::from_str(&self.sealer.open(value, purpose)?).map_err(|e| e.to_string())
-    }
+/// Takes and decrypts a typed, single-use value from the login-request store.
+async fn take_one_time<T: for<'de> Deserialize<'de>>(
+    store: &dyn SessionStore,
+    sealer: &Sealer,
+    id: &str,
+    purpose: &str,
+) -> Result<Option<T>, BoxError> {
+    let id_hash = hash_key(id);
+    let Some(row) = store.take_login_request(&id_hash, now()).await? else {
+        return Ok(None);
+    };
+    let value =
+        open(sealer, &row.verifier, &format!("{purpose}:{id_hash}")).map_err(io::Error::other)?;
+    Ok(Some(value))
 }
 
 pub fn routes() -> Router<AppState> {
@@ -133,7 +177,7 @@ struct ClientDocument {
     redirect_uris: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ClientAuthorization {
     client_id: String,
     redirect_uri: String,
@@ -201,12 +245,42 @@ async fn client_document(client_id: &str) -> Result<ClientDocument, String> {
         }
         bytes.extend_from_slice(&chunk);
     }
+    parse_client_document(client_id, &bytes)
+}
+
+fn parse_client_document(client_id: &str, bytes: &[u8]) -> Result<ClientDocument, String> {
     let doc: ClientDocument =
-        serde_json::from_slice(&bytes).map_err(|_| "CIMD document is invalid")?;
+        serde_json::from_slice(bytes).map_err(|_| "CIMD document is invalid")?;
     if doc.client_id != client_id || doc.redirect_uris.is_empty() {
         return Err("CIMD client_id does not match its URL or has no redirect_uris".into());
     }
     Ok(doc)
+}
+
+fn redirect_uri_allowed(doc: &ClientDocument, redirect_uri: &str) -> bool {
+    doc.redirect_uris.iter().any(|uri| uri == redirect_uri)
+        && reqwest::Url::parse(redirect_uri).is_ok_and(|uri| uri.fragment().is_none())
+}
+
+fn scopes(text: &str) -> HashSet<&str> {
+    text.split_whitespace().collect()
+}
+
+fn requested_scopes_supported(requested: &str, allowed: &[&str]) -> bool {
+    let requested = scopes(requested);
+    !requested.is_empty() && requested.is_subset(&allowed.iter().copied().collect())
+}
+
+fn granted_scopes_match(requested: &str, granted: &[String]) -> bool {
+    scopes(requested) == granted.iter().map(String::as_str).collect()
+}
+
+fn granted_scopes_are_subset_of(granted: &[String], previous: &str) -> bool {
+    granted
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>()
+        .is_subset(&scopes(previous))
 }
 
 fn is_public_ip(ip: std::net::IpAddr) -> bool {
@@ -268,18 +342,12 @@ async fn authorize(
     let doc = client_document(&q.client_id)
         .await
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid CIMD client").into_response())?;
-    if !doc.redirect_uris.iter().any(|u| u == &q.redirect_uri) {
+    if !redirect_uri_allowed(&doc, &q.redirect_uri) {
         return Err((
             StatusCode::BAD_REQUEST,
             "redirect_uri is not registered by the CIMD client",
         )
             .into_response());
-    }
-    if reqwest::Url::parse(&q.redirect_uri)
-        .ok()
-        .is_none_or(|uri| uri.fragment().is_some())
-    {
-        return Err((StatusCode::BAD_REQUEST, "invalid redirect_uri").into_response());
     }
     let resource = q.resource.unwrap_or_else(|| {
         state
@@ -305,16 +373,11 @@ async fn authorize(
         .split_whitespace()
         .filter(|s| *s != "openid" && *s != "offline_access")
         .collect();
-    if requested.trim().is_empty()
-        || requested
-            .split_whitespace()
-            .any(|s| !allowed_scopes.contains(&s))
-    {
+    if !requested_scopes_supported(&requested, &allowed_scopes) {
         return Err((StatusCode::BAD_REQUEST, "unsupported scope").into_response());
     }
     let challenge_verifier = random_secret();
     let state_value = random_secret();
-    let state_hash = hash_key(&state_value);
     let authorization = ClientAuthorization {
         client_id: q.client_id,
         redirect_uri: q.redirect_uri,
@@ -324,26 +387,16 @@ async fn authorize(
         challenge: q.code_challenge,
         provider_verifier: challenge_verifier.clone(),
     };
-    let sealed = proxy
-        .seal(&authorization, &format!("oauth-state:{state_hash}"))
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    proxy
-        .store
-        .purge_expired_sessions(now())
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    proxy
-        .store
-        .create_login_request(
-            &state_hash,
-            &LoginRequest {
-                verifier: sealed,
-                next: String::new(),
-            },
-            now() + CODE_TTL,
-        )
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    store_one_time(
+        proxy.store.as_ref(),
+        proxy.sealer.as_ref(),
+        &state_value,
+        &authorization,
+        now() + CODE_TTL,
+        "oauth-state",
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     let mut url = reqwest::Url::parse(&browser.authorization_endpoint)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     url.query_pairs_mut()
@@ -352,7 +405,7 @@ async fn authorize(
         .append_pair("redirect_uri", &proxy.callback_url())
         .append_pair("scope", &format!("openid offline_access {requested}"))
         .append_pair("state", &state_value)
-        .append_pair("code_challenge", &pkce(&challenge_verifier))
+        .append_pair("code_challenge", &pkce_challenge(&challenge_verifier))
         .append_pair("code_challenge_method", "S256")
         .append_pair("resource", &authorization.resource)
         .append_pair("audience", &authorization.resource);
@@ -380,16 +433,15 @@ async fn callback(
     let Some(state_value) = q.state else {
         return Err(StatusCode::BAD_REQUEST.into_response());
     };
-    let state_hash = hash_key(&state_value);
-    let request = proxy
-        .store
-        .take_login_request(&state_hash, now())
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
-        .ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
-    let client: ClientAuthorization = proxy
-        .open(&request.verifier, &format!("oauth-state:{state_hash}"))
-        .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
+    let client: ClientAuthorization = take_one_time(
+        proxy.store.as_ref(),
+        proxy.sealer.as_ref(),
+        &state_value,
+        "oauth-state",
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
+    .ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
     if q.error.is_some() {
         let mut redirect = reqwest::Url::parse(&client.redirect_uri)
             .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
@@ -420,16 +472,7 @@ async fn callback(
             (StatusCode::UNAUTHORIZED, "provider token was refused").into_response()
         })?;
     let granted = proxy.oidc.granted_scope_names(&verified.principal);
-    if granted.iter().any(|scope| {
-        !client
-            .scope
-            .split_whitespace()
-            .any(|requested| requested == scope)
-    }) || client
-        .scope
-        .split_whitespace()
-        .any(|scope| !granted.iter().any(|granted| granted == scope))
-    {
+    if !granted_scopes_match(&client.scope, &granted) {
         return Err((
             StatusCode::UNAUTHORIZED,
             "provider granted scopes different from the request",
@@ -444,28 +487,17 @@ async fn callback(
             .into_response());
     }
     let code = random_secret();
-    let code_hash = hash_key(&code);
     let payload = AuthorizationCode { client, tokens };
-    let sealed = proxy
-        .seal(&payload, &format!("oauth-code:{code_hash}"))
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    proxy
-        .store
-        .purge_expired_sessions(now())
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    proxy
-        .store
-        .create_login_request(
-            &code_hash,
-            &LoginRequest {
-                verifier: sealed,
-                next: String::new(),
-            },
-            now() + CODE_TTL,
-        )
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    store_one_time(
+        proxy.store.as_ref(),
+        proxy.sealer.as_ref(),
+        &code,
+        &payload,
+        now() + CODE_TTL,
+        "oauth-code",
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     let mut redirect = reqwest::Url::parse(&payload.client.redirect_uri)
         .map_err(|_| StatusCode::BAD_REQUEST.into_response())?;
     redirect
@@ -512,19 +544,18 @@ async fn token(
     let proxy = state
         .oauth_proxy
         .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    let (tokens, scope, resource, fallback_refresh) = match q.grant_type.as_str() {
+    let (tokens, verified, scope, resource, fallback_refresh) = match q.grant_type.as_str() {
         "authorization_code" => {
             let code = q.code.ok_or_else(|| token_error("invalid_grant"))?;
-            let hash = hash_key(&code);
-            let row = proxy
-                .store
-                .take_login_request(&hash, now())
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
-                .ok_or_else(|| token_error("invalid_grant"))?;
-            let payload: AuthorizationCode = proxy
-                .open(&row.verifier, &format!("oauth-code:{hash}"))
-                .map_err(|_| token_error("invalid_grant"))?;
+            let payload: AuthorizationCode = take_one_time(
+                proxy.store.as_ref(),
+                proxy.sealer.as_ref(),
+                &code,
+                "oauth-code",
+            )
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
+            .ok_or_else(|| token_error("invalid_grant"))?;
             if payload.client.client_id != q.client_id
                 || q.redirect_uri.as_deref() != Some(&payload.client.redirect_uri)
                 || q.resource
@@ -536,9 +567,14 @@ async fn token(
             let verifier = q
                 .code_verifier
                 .ok_or_else(|| token_error("invalid_grant"))?;
-            if pkce(&verifier) != payload.client.challenge {
+            if pkce_challenge(&verifier) != payload.client.challenge {
                 return Err(token_error("invalid_grant"));
             }
+            let verified = proxy
+                .oidc
+                .verify(&payload.tokens.access_token)
+                .await
+                .map_err(|_| token_error("invalid_grant"))?;
             let refresh = payload
                 .tokens
                 .refresh_token
@@ -546,6 +582,7 @@ async fn token(
                 .ok_or_else(|| token_error("invalid_grant"))?;
             (
                 payload.tokens,
+                verified,
                 payload.client.scope,
                 payload.client.resource,
                 refresh,
@@ -555,8 +592,7 @@ async fn token(
             let refresh = q
                 .refresh_token
                 .ok_or_else(|| token_error("invalid_grant"))?;
-            let wrapped: WrappedRefresh = proxy
-                .open(&refresh, "oauth-refresh")
+            let wrapped: WrappedRefresh = open(proxy.sealer.as_ref(), &refresh, "oauth-refresh")
                 .map_err(|_| token_error("invalid_grant"))?;
             if wrapped.client_id != q.client_id
                 || q.resource.as_deref().is_some_and(|r| r != wrapped.resource)
@@ -574,14 +610,17 @@ async fn token(
                 .await
                 .map_err(|_| token_error("invalid_grant"))?;
             let granted = proxy.oidc.granted_scope_names(&verified.principal);
-            if granted
-                .iter()
-                .any(|scope| !wrapped.scope.split_whitespace().any(|old| old == scope))
-            {
+            if !granted_scopes_are_subset_of(&granted, &wrapped.scope) {
                 return Err(token_error("invalid_grant"));
             }
             let new_refresh = tokens.refresh_token.clone().unwrap_or(wrapped.token);
-            (tokens, granted.join(" "), wrapped.resource, new_refresh)
+            (
+                tokens,
+                verified,
+                granted.join(" "),
+                wrapped.resource,
+                new_refresh,
+            )
         }
         _ => return Err(token_error("unsupported_grant_type")),
     };
@@ -591,16 +630,9 @@ async fn token(
         scope: scope.clone(),
         resource,
     };
-    let refresh_token = proxy
-        .seal(&wrapped, "oauth-refresh")
+    let refresh_token = seal(proxy.sealer.as_ref(), &wrapped, "oauth-refresh")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-    let expires_in = proxy
-        .oidc
-        .verify(&tokens.access_token)
-        .await
-        .map_err(|_| token_error("invalid_grant"))?
-        .expires_at
-        .saturating_sub(now());
+    let expires_in = verified.expires_at.saturating_sub(now());
     Ok((
         [
             (header::CACHE_CONTROL, "no-store"),
@@ -644,6 +676,189 @@ fn random_secret() -> String {
         uuid::Uuid::new_v4().simple()
     )
 }
-fn pkce(verifier: &str) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skills_core::auth::{NewSession, SessionRow};
+    use std::sync::Mutex;
+
+    const CIMD_URL: &str = "https://client.example/metadata.json";
+    const ENCRYPTION_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+    #[derive(Default)]
+    struct TestStore(Mutex<std::collections::HashMap<String, (LoginRequest, i64)>>);
+
+    #[async_trait::async_trait]
+    impl SessionStore for TestStore {
+        async fn create_session(&self, _: &str, _: &NewSession) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        async fn find_session(&self, _: &str) -> Result<Option<SessionRow>, BoxError> {
+            Ok(None)
+        }
+
+        async fn update_session_tokens(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: i64,
+            _: &[skills_core::Scope],
+        ) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        async fn delete_session(&self, _: &str) -> Result<(), BoxError> {
+            Ok(())
+        }
+
+        async fn create_login_request(
+            &self,
+            id_hash: &str,
+            request: &LoginRequest,
+            expires_at: i64,
+        ) -> Result<(), BoxError> {
+            self.0
+                .lock()
+                .map_err(|error| io::Error::other(error.to_string()))?
+                .insert(id_hash.to_string(), (request.clone(), expires_at));
+            Ok(())
+        }
+
+        async fn take_login_request(
+            &self,
+            id_hash: &str,
+            at: i64,
+        ) -> Result<Option<LoginRequest>, BoxError> {
+            let row = self
+                .0
+                .lock()
+                .map_err(|error| io::Error::other(error.to_string()))?
+                .remove(id_hash);
+            Ok(row.and_then(|(request, expires_at)| (expires_at > at).then_some(request)))
+        }
+
+        async fn purge_expired_sessions(&self, at: i64) -> Result<usize, BoxError> {
+            let mut rows = self
+                .0
+                .lock()
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            let before = rows.len();
+            rows.retain(|_, (_, expires_at)| *expires_at > at);
+            Ok(before - rows.len())
+        }
+    }
+
+    #[test]
+    fn cimd_document_must_match_its_url_and_list_redirects() {
+        let valid = br#"{"client_id":"https://client.example/metadata.json","redirect_uris":["http://127.0.0.1:1234/callback"]}"#;
+        let doc = parse_client_document(CIMD_URL, valid).unwrap();
+        assert!(redirect_uri_allowed(&doc, "http://127.0.0.1:1234/callback"));
+        assert!(!redirect_uri_allowed(
+            &doc,
+            "http://127.0.0.1:9999/callback"
+        ));
+        assert!(!redirect_uri_allowed(
+            &doc,
+            "http://127.0.0.1:1234/callback#fragment"
+        ));
+
+        let mismatched = br#"{"client_id":"https://other.example/client.json","redirect_uris":["https://client.example/callback"]}"#;
+        assert!(parse_client_document(CIMD_URL, mismatched).is_err());
+        let no_redirect =
+            br#"{"client_id":"https://client.example/metadata.json","redirect_uris":[]}"#;
+        assert!(parse_client_document(CIMD_URL, no_redirect).is_err());
+    }
+
+    #[test]
+    fn cimd_hosts_must_be_public_addresses() {
+        for address in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.10.20",
+            "192.0.2.1",
+            "100.64.0.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "::ffff:10.0.0.1",
+        ] {
+            let ip = address.parse().unwrap();
+            assert!(!is_public_ip(ip), "{address} must be refused");
+        }
+        for address in ["8.8.8.8", "2606:4700:4700::1111"] {
+            let ip = address.parse().unwrap();
+            assert!(is_public_ip(ip), "{address} should be accepted");
+        }
+    }
+
+    #[test]
+    fn scopes_are_checked_as_sets() {
+        let allowed = ["skills:read", "skills:write"];
+        assert!(requested_scopes_supported("skills:read", &allowed));
+        assert!(requested_scopes_supported(
+            "skills:read skills:write",
+            &allowed
+        ));
+        assert!(!requested_scopes_supported("  ", &allowed));
+        assert!(!requested_scopes_supported("skills:admin", &allowed));
+
+        let granted = vec!["skills:read".to_string(), "skills:write".to_string()];
+        assert!(granted_scopes_match("skills:write skills:read", &granted));
+        assert!(!granted_scopes_match("skills:read", &granted));
+        assert!(granted_scopes_are_subset_of(
+            &granted[..1],
+            "skills:read skills:write"
+        ));
+        assert!(!granted_scopes_are_subset_of(&granted, "skills:read"));
+    }
+
+    #[tokio::test]
+    async fn one_time_records_are_encrypted_and_single_use() {
+        let store = TestStore::default();
+        let sealer = Sealer::from_base64(ENCRYPTION_KEY).unwrap();
+        let record = ClientAuthorization {
+            client_id: CIMD_URL.into(),
+            redirect_uri: "http://127.0.0.1:1234/callback".into(),
+            client_state: "client-state".into(),
+            resource: "https://skills.example/mcp".into(),
+            scope: "skills:read".into(),
+            challenge: "challenge".into(),
+            provider_verifier: "verifier".into(),
+        };
+
+        store_one_time(
+            &store,
+            &sealer,
+            "single-use-id",
+            &record,
+            now() + CODE_TTL,
+            "test-record",
+        )
+        .await
+        .unwrap();
+        let stored = store
+            .0
+            .lock()
+            .unwrap()
+            .get(&hash_key("single-use-id"))
+            .unwrap()
+            .0
+            .verifier
+            .clone();
+        assert!(!stored.contains("client-state"));
+
+        let taken: Option<ClientAuthorization> =
+            take_one_time(&store, &sealer, "single-use-id", "test-record")
+                .await
+                .unwrap();
+        assert_eq!(taken, Some(record));
+        let repeated: Option<ClientAuthorization> =
+            take_one_time(&store, &sealer, "single-use-id", "test-record")
+                .await
+                .unwrap();
+        assert_eq!(repeated, None);
+    }
 }

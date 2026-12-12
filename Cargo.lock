@@ -2879,7 +2879,6 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "skills-auth",
  "skills-core",
  "skills-mcp-server",

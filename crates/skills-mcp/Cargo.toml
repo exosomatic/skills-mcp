@@ -22,7 +22,6 @@ rmcp = { version = "3.12.1", default-features = false, features = ["base64", "se
 rust-embed = "8.14.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = "0.11.3"
 skills-auth = { version = "0.1.0", path = "../skills-auth" }
 skills-core = { version = "0.1.0", path = "../skills-core" }
 skills-mcp-server = { version = "0.1.0", path = "../skills-mcp-server" }
