@@ -41,11 +41,19 @@ parameter (RFC 8707), so the token's `aud` matches `AUTH_OIDC_AUDIENCE`. The met
 identity provider is configured. It is public, so it needs no key. The metadata lists only the read and write
 scopes, so a client that needs the admin scope for the key routes must request it itself.
 
+When browser sign-in is configured, skills-mcp also acts as an OAuth authorization server for CIMD clients.
+It publishes `/.well-known/oauth-authorization-server`, accepts authorization-code with PKCE and refresh-token
+grants, and fetches each CIMD document from its public HTTPS URL. Authorization codes are single-use and
+short-lived. Access tokens are still issued by the configured OIDC provider; refresh tokens are wrapped and
+bound to the CIMD client, so harnesses refresh through `POST /oauth/token` without repeating interactive login.
+The provider must issue refresh tokens and accept `<AUTH_PUBLIC_URL>/oauth/callback` as a redirect URI.
+
 For browser sign-in, also set these, and create a client for the UI at the provider:
 
 - **Client:** authorization code flow with PKCE (S256). A public client needs no secret. For a confidential
   client, set `AUTH_OIDC_CLIENT_SECRET`.
-- **Redirect URI:** `<AUTH_PUBLIC_URL>/api/v1/auth/callback`.
+- **Redirect URIs:** `<AUTH_PUBLIC_URL>/api/v1/auth/callback` for the web UI and
+  `<AUTH_PUBLIC_URL>/oauth/callback` for MCP clients.
 - **Scopes:** allow `openid offline_access`, the read, write and admin scopes. The provider must issue
   refresh tokens, so sessions can outlive one access token.
 

@@ -2892,6 +2892,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "utoipa-swagger-ui",
+ "uuid",
  "zip",
 ]
 

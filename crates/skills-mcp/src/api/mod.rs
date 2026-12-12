@@ -8,6 +8,7 @@ pub mod dto;
 mod error;
 mod health;
 mod keys;
+pub mod oauth;
 mod observe;
 mod resource;
 pub mod session;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub sessions: Option<Arc<Sessions>>,
     /// The protected-resource metadata (RFC 9728), when an identity provider is configured.
     pub protected_resource: Option<ProtectedResource>,
+    /// CIMD OAuth authorization server, when OIDC browser sign-in is configured.
+    pub oauth_proxy: Option<oauth::OAuthProxy>,
 }
 
 #[derive(OpenApiDerive)]
@@ -195,10 +198,12 @@ pub fn router(
             crate::auth::require,
         )))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        // Outermost, so every response is traced and measured, including 401s.
-        .layer(middleware::from_fn(observe::observe))
-        .with_state(state)
         .split_for_parts();
+    // Outermost, so every response is traced and measured, including unauthenticated OAuth responses.
+    let api = api
+        .merge(oauth::routes())
+        .layer(middleware::from_fn(observe::observe))
+        .with_state(state.clone());
     // Unauthenticated, so an MCP client can read it before it has a token.
     let api = resource::route(api, metadata);
     let docs = SwaggerUi::new("/docs").url("/api-docs/openapi.json", openapi.clone());

@@ -7,13 +7,11 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::Engine as _;
 use http::{HeaderMap, HeaderValue, header};
-use sha2::{Digest as _, Sha256};
 use skills_core::auth::{LoginRequest, NewSession, SessionRow, SessionStore, hash_key};
 use skills_core::{BoxError, Principal};
 
-use crate::oidc::OidcAuthenticator;
+use crate::oidc::{OidcAuthenticator, pkce_challenge};
 use crate::secrets::Sealer;
 
 /// The cookie that identifies a browser session.
@@ -44,11 +42,6 @@ fn random_secret() -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     )
-}
-
-/// PKCE challenge for a verifier: base64url of its SHA-256.
-fn pkce_challenge(verifier: &str) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 /// Keeps only a path on this site, so `next` cannot send the browser elsewhere.

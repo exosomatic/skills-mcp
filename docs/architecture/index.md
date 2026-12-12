@@ -33,7 +33,7 @@ flowchart LR
 | `skills-store` | Diesel schema, migrations, `PgSkillStore` (the Postgres implementation of the traits) and the `BlobStore` for file content: `FsBlobs` (a directory) and `S3Blobs`. |
 | `skills-mcp-server` | The MCP server built on rmcp. It reads through a `SkillSource`, so it depends on no storage crate. |
 | `skills-auth` | Trust in an identity provider: JWT verification and browser sign-in (`oidc`), the session service (`sessions`), and encryption of the provider tokens (`secrets`). It depends on the `SessionStore` trait, not on Postgres. |
-| `skills-mcp` | The binary (package `skills-mcp`). `cli.rs` holds the options, `setup.rs` wires the services, `auth.rs` checks each request, `api/` is the HTTP API (axum with utoipa), and `api/ui.rs` embeds the web UI from `ui/build`. |
+| `skills-mcp` | The binary (package `skills-mcp`). `cli.rs` holds the options, `setup.rs` wires the services, `auth.rs` checks each request, `api/` is the HTTP API (axum with utoipa) and CIMD OAuth proxy, and `api/ui.rs` embeds the web UI from `ui/build`. |
 | `ui/` (not a crate) | The SvelteKit web UI. It calls the HTTP API, and its static build is embedded by `skills-mcp`. |
 
 ## Data model
@@ -49,8 +49,8 @@ flowchart LR
   recorded are empty.
 - `api_keys`: one row per key, with a unique name, the SHA-256 of the key, its scopes, and its creator
   (`created_by`). Revoking sets `revoked_at`.
-- `sessions` and `login_requests`: browser sessions and the sign-ins in progress. The session cookie's id is
-  stored only as a hash. The provider tokens and the PKCE verifier are encrypted with `AUTH_ENCRYPTION_KEY`.
+- `sessions` and `login_requests`: browser sessions and OAuth sign-ins in progress. The session cookie's id is
+  stored only as a hash. Provider tokens, refresh grants and PKCE state are encrypted with `AUTH_ENCRYPTION_KEY`.
 
 Migrations are embedded in the binary and applied by `skills-mcp migrate`.
 

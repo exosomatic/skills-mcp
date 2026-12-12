@@ -9,10 +9,12 @@ use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Header, Validation, decode, decode_header};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 use skills_core::{AuthError, Authenticator, BoxError, Principal, Scope};
 
 use crate::resource::ProtectedResource;
@@ -34,6 +36,11 @@ const ALLOWED_ALGORITHMS: [Algorithm; 9] = [
 /// A key the server has not seen is fetched again, but no more often than this. Stops a stream of
 /// made-up `kid`s from hammering the identity provider.
 const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Builds the S256 PKCE challenge for a verifier.
+pub fn pkce_challenge(verifier: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
 
 /// How the server trusts an identity provider. Set with the `AUTH_OIDC_*` options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +66,7 @@ pub struct OidcConfig {
 }
 
 /// Tokens from the provider's token endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TokenSet {
     pub access_token: String,
     /// Present when the provider issues one, for refreshing the access token.
@@ -249,6 +256,21 @@ impl Authenticator for OidcAuthenticator {
 }
 
 impl OidcAuthenticator {
+    /// Provider scope names represented by the verified permissions in `principal`.
+    pub fn granted_scope_names(&self, principal: &Principal) -> Vec<String> {
+        let mut names = Vec::new();
+        if principal.has(Scope::Read) {
+            names.push(self.config.read_scope.clone());
+        }
+        if principal.has(Scope::Write) {
+            names.push(self.config.write_scope.clone());
+        }
+        if principal.has(Scope::Admin) {
+            names.push(self.config.admin_scope.clone());
+        }
+        names
+    }
+
     /// The browser sign-in settings, or an error when browser sign-in is not configured.
     fn browser_or_err(&self) -> Result<&BrowserLogin, BoxError> {
         self.browser
