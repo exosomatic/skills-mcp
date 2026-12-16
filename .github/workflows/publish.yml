@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,7 +13,7 @@ permissions:
 jobs:
   docs:
     name: publish docs to GitHub Pages
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,9 +49,9 @@ jobs:
       cache-mode: max
       meta-images: ghcr.io/${{ github.repository }}
       meta-tags: |
-        type=ref,event=branch
-        type=semver,pattern={{version}}
-        type=semver,pattern={{major}}.{{minor}}
+        type=ref,event=branch,enable=${{ github.event_name != 'workflow_dispatch' }}
+        type=semver,pattern={{version}},enable=${{ github.event_name != 'workflow_dispatch' }}
+        type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name != 'workflow_dispatch' }}
         type=sha
       source-date-epoch: commit
       set-meta-labels: true
@@ -102,6 +103,7 @@ jobs:
 
   publish-chart:
     name: publish helm chart
+    if: github.event_name != 'workflow_dispatch'
     # The chart's appVersion points at an image; publish it only once that image exists and is signed.
     needs: sign-image
     runs-on: ubuntu-latest
