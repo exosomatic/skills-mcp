@@ -176,15 +176,12 @@ impl OidcAuthenticator {
     }
 
     /// The protected-resource metadata this server publishes (RFC 9728): the audience as the resource,
-    /// the issuer as the authorization server, and the read and write scopes.
+    /// the issuer as the authorization server, and the scope used by the read-only MCP tools.
     pub fn protected_resource(&self) -> Result<ProtectedResource, BoxError> {
         ProtectedResource::new(
             &self.config.audience,
             &self.config.issuer,
-            vec![
-                self.config.read_scope.clone(),
-                self.config.write_scope.clone(),
-            ],
+            vec![self.config.read_scope.clone()],
         )
     }
 
@@ -337,13 +334,31 @@ impl OidcAuthenticator {
     }
 
     async fn verify_for(&self, bearer: &str, audiences: &[&str]) -> Result<Verified, AuthError> {
-        let header = decode_header(bearer).map_err(|_| AuthError::Unauthenticated)?;
+        let header = decode_header(bearer).map_err(|_| {
+            let token_parts = bearer.bytes().filter(|byte| *byte == b'.').count() + 1;
+            let token_length = match bearer.len() {
+                0..=127 => "short",
+                128..=1023 => "medium",
+                _ => "long",
+            };
+            tracing::warn!(
+                reason = "malformed_header",
+                token_parts,
+                token_length,
+                "OIDC access token rejected"
+            );
+            AuthError::Unauthenticated
+        })?;
         if !ALLOWED_ALGORITHMS.contains(&header.alg) {
+            tracing::warn!(algorithm = ?header.alg, reason = "unsupported_algorithm", "OIDC access token rejected");
             return Err(AuthError::Unauthenticated);
         }
         let key = match self.key_for(&header).await {
             Ok(Some(key)) => key,
-            Ok(None) => return Err(AuthError::Unauthenticated),
+            Ok(None) => {
+                tracing::warn!(kid = ?header.kid, reason = "unknown_signing_key", "OIDC access token rejected");
+                return Err(AuthError::Unauthenticated);
+            }
             Err(e) => return Err(AuthError::Backend(e)),
         };
 
@@ -357,20 +372,36 @@ impl OidcAuthenticator {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let token = decode::<Map<String, Value>>(bearer, &key, &validation)
-            .map_err(|_| AuthError::Unauthenticated)?;
+        let token = decode::<Map<String, Value>>(bearer, &key, &validation).map_err(|error| {
+            let reason = match error.kind() {
+                jsonwebtoken::errors::ErrorKind::InvalidIssuer => "issuer_mismatch",
+                jsonwebtoken::errors::ErrorKind::InvalidAudience => "audience_mismatch",
+                jsonwebtoken::errors::ErrorKind::ExpiredSignature => "expired",
+                jsonwebtoken::errors::ErrorKind::InvalidSignature => "invalid_signature",
+                jsonwebtoken::errors::ErrorKind::MissingRequiredClaim(_) => "missing_claim",
+                _ => "invalid_claims_or_signature",
+            };
+            tracing::warn!(reason, algorithm = ?header.alg, kid = ?header.kid, "OIDC access token rejected");
+            AuthError::Unauthenticated
+        })?;
 
         let subject = token
             .claims
             .get("sub")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or(AuthError::Unauthenticated)?;
+            .ok_or_else(|| {
+                tracing::warn!(reason = "missing_subject", "OIDC access token rejected");
+                AuthError::Unauthenticated
+            })?;
         let expires_at = token
             .claims
             .get("exp")
             .and_then(Value::as_i64)
-            .ok_or(AuthError::Unauthenticated)?;
+            .ok_or_else(|| {
+                tracing::warn!(reason = "missing_expiration", "OIDC access token rejected");
+                AuthError::Unauthenticated
+            })?;
         Ok(Verified {
             principal: Principal {
                 name: format!("oidc:{subject}"),
@@ -495,6 +526,14 @@ mod tests {
             http: reqwest::Client::new(),
             browser: None,
         }
+    }
+
+    #[test]
+    fn protected_resource_only_advertises_scopes_used_by_mcp_tools() {
+        let mut auth = authenticator("scope");
+        auth.config.audience = "https://skills.example.com/mcp".into();
+        let metadata = auth.protected_resource().unwrap();
+        assert_eq!(metadata.scopes_supported, ["skills:read"]);
     }
 
     fn claims(value: Value) -> Map<String, Value> {

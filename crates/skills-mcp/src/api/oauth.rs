@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashSet, io};
 
+use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -111,7 +112,7 @@ async fn take_one_time<T: for<'de> Deserialize<'de>>(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/.well-known/oauth-authorization-server", get(metadata))
-        .route("/oauth/authorize", get(authorize))
+        .route("/oauth/authorize", get(authorize).post(authorize_consent))
         .route("/oauth/callback", get(callback))
         .route("/oauth/token", post(token))
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -146,10 +147,8 @@ async fn metadata(State(state): State<AppState>) -> Response {
             .oidc
             .browser_login()
             .map(|browser| {
-                browser
-                    .scope
-                    .split_whitespace()
-                    .filter(|scope| *scope != "openid" && *scope != "offline_access")
+                mcp_scopes(&browser.scope)
+                    .into_iter()
                     .map(str::to_string)
                     .collect()
             })
@@ -174,6 +173,8 @@ struct AuthorizeQuery {
 #[derive(Debug, Deserialize)]
 struct ClientDocument {
     client_id: String,
+    #[serde(default)]
+    client_name: Option<String>,
     redirect_uris: Vec<String>,
 }
 
@@ -186,6 +187,49 @@ struct ClientAuthorization {
     scope: String,
     challenge: String,
     provider_verifier: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PendingConsent {
+    client: ClientAuthorization,
+    client_name: String,
+    csrf: String,
+    scope_choices: Vec<String>,
+}
+
+#[derive(Debug)]
+struct ConsentForm {
+    request_id: String,
+    csrf: String,
+    decision: String,
+    scope: Vec<String>,
+}
+
+fn parse_consent_form(body: &[u8]) -> Option<ConsentForm> {
+    let query = std::str::from_utf8(body).ok()?;
+    let mut url = reqwest::Url::parse("http://localhost").ok()?;
+    url.set_query(Some(query));
+    let mut request_id = None;
+    let mut csrf = None;
+    let mut decision = None;
+    let mut scope = Vec::new();
+    for (key, value) in url.query_pairs() {
+        let value = value.into_owned();
+        match key.as_ref() {
+            "request_id" if request_id.is_none() => request_id = Some(value),
+            "csrf" if csrf.is_none() => csrf = Some(value),
+            "decision" if decision.is_none() => decision = Some(value),
+            "scope" if !scope.contains(&value) => scope.push(value),
+            "request_id" | "csrf" | "decision" | "scope" => return None,
+            _ => return None,
+        }
+    }
+    Some(ConsentForm {
+        request_id: request_id?,
+        csrf: csrf?,
+        decision: decision?,
+        scope,
+    })
 }
 
 fn now() -> i64 {
@@ -258,21 +302,143 @@ fn parse_client_document(client_id: &str, bytes: &[u8]) -> Result<ClientDocument
 }
 
 fn redirect_uri_allowed(doc: &ClientDocument, redirect_uri: &str) -> bool {
-    doc.redirect_uris.iter().any(|uri| uri == redirect_uri)
-        && reqwest::Url::parse(redirect_uri).is_ok_and(|uri| uri.fragment().is_none())
+    let Ok(requested) = reqwest::Url::parse(redirect_uri) else {
+        return false;
+    };
+    if requested.fragment().is_some() {
+        return false;
+    }
+    doc.redirect_uris.iter().any(|registered| {
+        if registered == redirect_uri {
+            return true;
+        }
+        let Ok(registered) = reqwest::Url::parse(registered) else {
+            return false;
+        };
+        loopback_redirect_matches(&registered, &requested)
+    })
+}
+
+/// RFC 8252 permits a native app to choose a different port on a loopback IP for each login.
+/// Keep every other redirect component fixed, and only allow that exception for literal loopback
+/// IP addresses over plain HTTP.
+fn loopback_redirect_matches(registered: &reqwest::Url, requested: &reqwest::Url) -> bool {
+    let loopback_ip = |url: &reqwest::Url| {
+        url.host_str()
+            .map(|host| {
+                host.strip_prefix('[')
+                    .and_then(|host| host.strip_suffix(']'))
+                    .unwrap_or(host)
+            })
+            .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+            .is_some_and(|ip| ip.is_loopback())
+    };
+    registered.scheme() == "http"
+        && requested.scheme() == "http"
+        && registered.port().is_none()
+        && requested.port().is_some()
+        && loopback_ip(registered)
+        && loopback_ip(requested)
+        && registered.host_str() == requested.host_str()
+        && registered.username().is_empty()
+        && requested.username().is_empty()
+        && registered.password().is_none()
+        && requested.password().is_none()
+        && registered.path() == requested.path()
+        && registered.query() == requested.query()
+        && registered.fragment().is_none()
+        && requested.fragment().is_none()
 }
 
 fn scopes(text: &str) -> HashSet<&str> {
     text.split_whitespace().collect()
 }
 
-fn requested_scopes_supported(requested: &str, allowed: &[&str]) -> bool {
+fn requested_mcp_scopes(requested: &str, allowed: &[&str]) -> Option<String> {
     let requested = scopes(requested);
-    !requested.is_empty() && requested.is_subset(&allowed.iter().copied().collect())
+    let offered = allowed
+        .iter()
+        .copied()
+        .filter(|scope| requested.contains(scope))
+        .collect::<Vec<_>>();
+    (!offered.is_empty()).then(|| offered.join(" "))
 }
 
-fn granted_scopes_match(requested: &str, granted: &[String]) -> bool {
-    scopes(requested) == granted.iter().map(String::as_str).collect()
+/// Scope values for the MCP surface only. MCP currently exposes read-only tools, so only the
+/// configured read permission is relevant; write and admin belong to the HTTP management API.
+fn mcp_scopes(provider_scopes: &str) -> Vec<&str> {
+    provider_scopes
+        .split_whitespace()
+        .filter(|scope| *scope != "openid" && *scope != "offline_access")
+        .take(1)
+        .collect()
+}
+
+fn select_scopes(requested: &str, selected: &[String]) -> Option<String> {
+    let requested = scopes(requested);
+    let selected: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    if selected.is_empty() || !selected.is_subset(&requested) {
+        return None;
+    }
+    Some(
+        requested
+            .iter()
+            .copied()
+            .filter(|scope| selected.contains(scope))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn scope_title(_scope: &str) -> (&'static str, &'static str) {
+    ("Read skills", "Browse and fetch skills.")
+}
+
+fn consent_page(request_id: &str, pending: &PendingConsent) -> String {
+    let rows = pending
+        .scope_choices
+        .iter()
+        .map(String::as_str)
+        .enumerate()
+        .map(|(index, scope)| {
+            let (title, description) = scope_title(scope);
+            let checked = if index == 0 {
+                " checked"
+            } else {
+                ""
+            };
+            format!(
+                "<label class=\"permission\"><input type=\"checkbox\" name=\"scope\" value=\"{}\"{}><span><strong>{}</strong><small>{}</small></span></label>",
+                escape_html(scope),
+                checked,
+                escape_html(title),
+                escape_html(description)
+            )
+        })
+        .collect::<String>();
+    let client_name = escape_html(&pending.client_name);
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Allow access to skills-mcp</title><style>body{{font:16px system-ui,sans-serif;background:#f4f4f5;color:#18181b;margin:0;min-height:100vh;display:grid;place-items:center}}main{{background:white;border:1px solid #e4e4e7;border-radius:16px;padding:28px;max-width:480px;width:calc(100% - 40px);box-sizing:border-box}}h1{{font-size:1.45rem;margin:0 0 8px}}p{{color:#52525b;line-height:1.5}}.permission{{display:flex;gap:12px;padding:14px 0;border-top:1px solid #e4e4e7;cursor:pointer}}input{{width:18px;height:18px;margin-top:2px;accent-color:#6d28d9}}small{{display:block;color:#52525b;margin-top:3px}}footer{{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}}button{{font:inherit;border:1px solid #d4d4d8;border-radius:8px;padding:9px 14px;background:white;cursor:pointer}}button[type=submit]{{background:#6d28d9;color:white;border-color:#6d28d9}}</style></head><body><main><h1>Allow access to skills-mcp?</h1><p><strong>{client_name}</strong> is requesting permission to use your skills-mcp account. Choose what it can do.</p><form method=\"post\" action=\"/oauth/authorize\"><input type=\"hidden\" name=\"request_id\" value=\"{}\"><input type=\"hidden\" name=\"csrf\" value=\"{}\">{rows}<footer><button type=\"submit\" name=\"decision\" value=\"deny\">Cancel</button><button type=\"submit\" name=\"decision\" value=\"allow\">Continue</button></footer></form></main></body></html>",
+        escape_html(request_id),
+        escape_html(&pending.csrf),
+    )
+}
+
+fn consented_scopes_are_subset(requested: &str, granted: &[String]) -> bool {
+    let requested = scopes(requested);
+    !granted.is_empty()
+        && granted
+            .iter()
+            .all(|scope| requested.contains(scope.as_str()))
 }
 
 fn granted_scopes_are_subset_of(granted: &[String], previous: &str) -> bool {
@@ -363,35 +529,137 @@ async fn authorize(
     {
         return Err((StatusCode::BAD_REQUEST, "invalid resource").into_response());
     }
-    let requested = q.scope.unwrap_or_else(|| "skills:read".into());
     let browser = proxy
         .oidc
         .browser_login()
         .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    let allowed_scopes: Vec<&str> = browser
-        .scope
-        .split_whitespace()
-        .filter(|s| *s != "openid" && *s != "offline_access")
-        .collect();
-    if !requested_scopes_supported(&requested, &allowed_scopes) {
+    let allowed_scopes = mcp_scopes(&browser.scope);
+    let requested = q.scope.unwrap_or_else(|| {
+        allowed_scopes
+            .first()
+            .copied()
+            .unwrap_or_default()
+            .to_string()
+    });
+    let Some(offered_scopes) = requested_mcp_scopes(&requested, &allowed_scopes) else {
         return Err((StatusCode::BAD_REQUEST, "unsupported scope").into_response());
-    }
-    let challenge_verifier = random_secret();
-    let state_value = random_secret();
+    };
+    let scope_choices = offered_scopes
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
     let authorization = ClientAuthorization {
         client_id: q.client_id,
         redirect_uri: q.redirect_uri,
         client_state: q.state,
         resource,
-        scope: requested.clone(),
+        scope: offered_scopes,
         challenge: q.code_challenge,
-        provider_verifier: challenge_verifier.clone(),
+        provider_verifier: String::new(),
     };
+    let pending = PendingConsent {
+        client: authorization,
+        client_name: doc.client_name.unwrap_or_else(|| "An MCP client".into()),
+        csrf: random_secret(),
+        scope_choices,
+    };
+    let request_id = random_secret();
+    store_one_time(
+        proxy.store.as_ref(),
+        proxy.sealer.as_ref(),
+        &request_id,
+        &pending,
+        now() + CODE_TTL,
+        "oauth-consent",
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Html(consent_page(&request_id, &pending)),
+    )
+        .into_response())
+}
+
+async fn authorize_consent(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Response, Response> {
+    let proxy = state
+        .oauth_proxy
+        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    let form = parse_consent_form(&body)
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "invalid consent form").into_response())?;
+    let mut pending: PendingConsent = take_one_time(
+        proxy.store.as_ref(),
+        proxy.sealer.as_ref(),
+        &form.request_id,
+        "oauth-consent",
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
+    .ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
+    if !constant_time_eq(form.csrf.as_bytes(), pending.csrf.as_bytes()) {
+        return Err(StatusCode::BAD_REQUEST.into_response());
+    }
+    if form.decision != "allow" {
+        return Ok(authorization_denied(&pending.client));
+    }
+    let Some(selected) = select_scopes(&pending.scope_choices.join(" "), &form.scope) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "select at least one requested permission",
+        )
+            .into_response());
+    };
+    pending.client.scope = selected;
+    provider_login(&proxy, pending.client).await
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
+fn authorization_denied(client: &ClientAuthorization) -> Response {
+    let Ok(mut redirect) = reqwest::Url::parse(&client.redirect_uri) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    redirect
+        .query_pairs_mut()
+        .append_pair("error", "access_denied")
+        .append_pair("state", &client.client_state);
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Redirect::to(redirect.as_str()),
+    )
+        .into_response()
+}
+
+async fn provider_login(
+    proxy: &OAuthProxy,
+    mut client: ClientAuthorization,
+) -> Result<Response, Response> {
+    let browser = proxy
+        .oidc
+        .browser_login()
+        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    let challenge_verifier = random_secret();
+    client.provider_verifier = challenge_verifier.clone();
+    let state_value = random_secret();
     store_one_time(
         proxy.store.as_ref(),
         proxy.sealer.as_ref(),
         &state_value,
-        &authorization,
+        &client,
         now() + CODE_TTL,
         "oauth-state",
     )
@@ -403,12 +671,12 @@ async fn authorize(
         .append_pair("response_type", "code")
         .append_pair("client_id", &browser.client_id)
         .append_pair("redirect_uri", &proxy.callback_url())
-        .append_pair("scope", &format!("openid offline_access {requested}"))
+        .append_pair("scope", &format!("openid offline_access {}", client.scope))
         .append_pair("state", &state_value)
         .append_pair("code_challenge", &pkce_challenge(&challenge_verifier))
         .append_pair("code_challenge_method", "S256")
-        .append_pair("resource", &authorization.resource)
-        .append_pair("audience", &authorization.resource);
+        .append_pair("resource", &client.resource)
+        .append_pair("audience", &client.resource);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Redirect::to(url.as_str()),
@@ -433,7 +701,7 @@ async fn callback(
     let Some(state_value) = q.state else {
         return Err(StatusCode::BAD_REQUEST.into_response());
     };
-    let client: ClientAuthorization = take_one_time(
+    let mut client: ClientAuthorization = take_one_time(
         proxy.store.as_ref(),
         proxy.sealer.as_ref(),
         &state_value,
@@ -472,13 +740,16 @@ async fn callback(
             (StatusCode::UNAUTHORIZED, "provider token was refused").into_response()
         })?;
     let granted = proxy.oidc.granted_scope_names(&verified.principal);
-    if !granted_scopes_match(&client.scope, &granted) {
+    if !consented_scopes_are_subset(&client.scope, &granted) {
         return Err((
             StatusCode::UNAUTHORIZED,
-            "provider granted scopes different from the request",
+            "provider granted scopes outside the request or no MCP permission",
         )
             .into_response());
     }
+    // The consent UI can grant a subset of what the MCP client requested. Report and constrain
+    // future refreshes to the scopes actually granted by the provider.
+    client.scope = granted.join(" ");
     if tokens.refresh_token.is_none() {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -752,16 +1023,19 @@ mod tests {
 
     #[test]
     fn cimd_document_must_match_its_url_and_list_redirects() {
-        let valid = br#"{"client_id":"https://client.example/metadata.json","redirect_uris":["http://127.0.0.1:1234/callback"]}"#;
+        let valid = br#"{"client_id":"https://client.example/metadata.json","redirect_uris":["http://127.0.0.1:1234/fixed","http://127.0.0.1/callback","http://[::1]/callback-v6"]}"#;
         let doc = parse_client_document(CIMD_URL, valid).unwrap();
-        assert!(redirect_uri_allowed(&doc, "http://127.0.0.1:1234/callback"));
+        assert!(redirect_uri_allowed(&doc, "http://127.0.0.1:1234/fixed"));
+        assert!(redirect_uri_allowed(&doc, "http://127.0.0.1:9999/callback"));
+        assert!(redirect_uri_allowed(&doc, "http://[::1]:41393/callback-v6"));
+        assert!(!redirect_uri_allowed(&doc, "http://127.0.0.1:9999/other"));
         assert!(!redirect_uri_allowed(
             &doc,
-            "http://127.0.0.1:9999/callback"
+            "http://192.168.1.1:9999/callback"
         ));
         assert!(!redirect_uri_allowed(
             &doc,
-            "http://127.0.0.1:1234/callback#fragment"
+            "http://127.0.0.1:9999/callback#fragment"
         ));
 
         let mismatched = br#"{"client_id":"https://other.example/client.json","redirect_uris":["https://client.example/callback"]}"#;
@@ -796,23 +1070,81 @@ mod tests {
 
     #[test]
     fn scopes_are_checked_as_sets() {
-        let allowed = ["skills:read", "skills:write"];
-        assert!(requested_scopes_supported("skills:read", &allowed));
-        assert!(requested_scopes_supported(
-            "skills:read skills:write",
-            &allowed
-        ));
-        assert!(!requested_scopes_supported("  ", &allowed));
-        assert!(!requested_scopes_supported("skills:admin", &allowed));
+        let allowed = mcp_scopes("openid offline_access skills:read skills:write skills:admin");
+        assert_eq!(allowed, ["skills:read"]);
+        assert_eq!(
+            requested_mcp_scopes("skills:read skills:write", &allowed),
+            Some("skills:read".into())
+        );
+        assert_eq!(requested_mcp_scopes("  ", &allowed), None);
+        assert_eq!(requested_mcp_scopes("skills:write", &allowed), None);
+        assert_eq!(requested_mcp_scopes("skills:admin", &allowed), None);
 
         let granted = vec!["skills:read".to_string(), "skills:write".to_string()];
-        assert!(granted_scopes_match("skills:write skills:read", &granted));
-        assert!(!granted_scopes_match("skills:read", &granted));
+        assert!(consented_scopes_are_subset(
+            "skills:read skills:write",
+            &granted[..1]
+        ));
+        assert!(!consented_scopes_are_subset("skills:read", &granted));
+        assert!(!consented_scopes_are_subset("skills:read", &[]));
         assert!(granted_scopes_are_subset_of(
             &granted[..1],
             "skills:read skills:write"
         ));
         assert!(!granted_scopes_are_subset_of(&granted, "skills:read"));
+
+        assert_eq!(
+            select_scopes("skills:read skills:write", &["skills:read".into()]),
+            Some("skills:read".into())
+        );
+        assert_eq!(
+            select_scopes("skills:read skills:write", &["skills:write".into()]),
+            Some("skills:write".into())
+        );
+        assert_eq!(select_scopes("skills:read", &[]), None);
+        assert_eq!(select_scopes("skills:read", &["skills:write".into()]), None);
+    }
+
+    #[test]
+    fn consent_screen_defaults_to_read_only_and_escapes_client_name() {
+        let pending = PendingConsent {
+            client: ClientAuthorization {
+                client_id: CIMD_URL.into(),
+                redirect_uri: "http://127.0.0.1:1234/callback".into(),
+                client_state: "state".into(),
+                resource: "http://localhost:8080/mcp".into(),
+                scope: "skills:read".into(),
+                challenge: "challenge".into(),
+                provider_verifier: String::new(),
+            },
+            client_name: "<script>alert(1)</script>".into(),
+            csrf: "secret".into(),
+            scope_choices: vec!["skills:read".into()],
+        };
+        let html = consent_page("one-time", &pending);
+        assert!(html.contains("value=\"skills:read\" checked"));
+        assert!(!html.contains("skills:write"));
+        assert!(!html.contains("skills:admin"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn consent_form_parses_repeated_scopes_and_rejects_duplicate_controls() {
+        let form = parse_consent_form(
+            b"request_id=id&csrf=token&decision=allow&scope=skills%3Aread&scope=skills%3Awrite",
+        )
+        .unwrap();
+        assert_eq!(form.request_id, "id");
+        assert_eq!(form.csrf, "token");
+        assert_eq!(form.decision, "allow");
+        assert_eq!(form.scope, ["skills:read", "skills:write"]);
+        assert!(
+            parse_consent_form(
+                b"request_id=first&request_id=second&csrf=token&decision=allow&scope=skills%3Aread"
+            )
+            .is_none()
+        );
     }
 
     #[tokio::test]

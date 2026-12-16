@@ -46,7 +46,10 @@ It publishes `/.well-known/oauth-authorization-server`, accepts authorization-co
 grants, and fetches each CIMD document from its public HTTPS URL. Authorization codes are single-use and
 short-lived. Access tokens are still issued by the configured OIDC provider; refresh tokens are wrapped and
 bound to the CIMD client, so harnesses refresh through `POST /oauth/token` without repeating interactive login.
-The provider must issue refresh tokens and accept `<AUTH_PUBLIC_URL>/oauth/callback` as a redirect URI.
+The provider must issue refresh tokens and accept `<AUTH_PUBLIC_URL>/oauth/callback` as a redirect URI. Before
+redirecting to the provider, skills-mcp shows the user only scopes needed by MCP tools. The current MCP tools are
+read-only, so the consent screen offers only read access. The HTTP management API's write and admin permissions
+are not MCP tool scopes and are not offered to MCP clients.
 
 For browser sign-in, also set these, and create a client for the UI at the provider:
 
