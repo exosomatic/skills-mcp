@@ -72,16 +72,23 @@ pub trait Authenticator: Send + Sync {
     async fn authenticate(&self, bearer: &str) -> Result<Principal, AuthError>;
 }
 
-/// Tries the API-key store for `sk_` keys and the identity provider for everything else. With no
+/// Routes API keys, provider JWTs and server-minted OAuth tokens to their authenticators. With no
 /// identity provider, only API keys are accepted.
 pub struct Chain {
     pub keys: Arc<dyn Authenticator>,
     pub jwt: Option<Arc<dyn Authenticator>>,
+    /// Opaque, server-minted access tokens for OAuth clients.
+    pub oauth: Option<Arc<dyn Authenticator>>,
 }
 
 #[async_trait]
 impl Authenticator for Chain {
     async fn authenticate(&self, bearer: &str) -> Result<Principal, AuthError> {
+        if let Some(oauth) = &self.oauth
+            && bearer.starts_with("sm_")
+        {
+            return oauth.authenticate(bearer).await;
+        }
         match &self.jwt {
             Some(jwt) if !bearer.starts_with("sk_") => jwt.authenticate(bearer).await,
             _ => self.keys.authenticate(bearer).await,

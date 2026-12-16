@@ -108,13 +108,13 @@ pub(crate) fn http_state(
             let encoded = non_empty(opts.encryption_key.clone())
                 .ok_or("AUTH_ENCRYPTION_KEY is required for CIMD OAuth")?;
             let issuer = reqwest::Url::parse(&public)?.origin().ascii_serialization();
-            Some(api::oauth::OAuthProxy::new(
+            Some(Arc::new(api::oauth::OAuthProxy::new(
                 Arc::new(store.clone()),
                 oidc.clone(),
                 skills_auth::secrets::Sealer::from_base64(&encoded)
                     .map_err(std::io::Error::other)?,
                 issuer,
-            ))
+            )))
         }
         _ => None,
     };
@@ -126,9 +126,13 @@ pub(crate) fn http_state(
     let mcp_config = mcp_config(opts.bind, &hosts);
     let jwt: Option<Arc<dyn Authenticator>> = jwt.map(|j| j as Arc<dyn Authenticator>);
     let keys: Arc<dyn Authenticator> = Arc::new(store.clone());
+    let oauth_authenticator = oauth_proxy
+        .as_ref()
+        .map(|proxy| proxy.clone() as Arc<dyn Authenticator>);
     let authenticator: Arc<dyn Authenticator> = Arc::new(Chain {
         keys: keys.clone(),
         jwt,
+        oauth: oauth_authenticator,
     });
     let state = api::AppState {
         skills: Arc::new(store.clone()),

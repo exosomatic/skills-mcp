@@ -66,6 +66,28 @@ migrations:
   afterInstall: false
   backoffLimit: 3
 
+# Skills declared in ConfigMaps, applied by `skills-mcp sync` in a Job after install and upgrade. The
+# ConfigMaps are the source of truth. With `prune`, skills under `prefix` that they no longer hold are
+# deleted. See docs/deployment/kubernetes.md.
+skills:
+  sync:
+    enabled: false
+    # Store path the skills live under, such as `acme`. Empty means the top of the store.
+    prefix: ""
+    # Delete skills under the prefix that the ConfigMaps no longer hold.
+    prune: false
+    # Change it to run the sync again. Helm runs the Job on install and upgrade, so a change to a
+    # ConfigMap alone needs a new value here in the same commit.
+    revision: ""
+    backoffLimit: 3
+    # ConfigMaps whose keys become skill files. Keys can't contain `/`, so each item names the path
+    # the key is written to, relative to the prefix. Example:
+    #   - configMap: acme-skills
+    #     items:
+    #       - key: refunds-SKILL.md
+    #         path: refunds/SKILL.md
+    sources: []
+
 # Alerts and a Grafana dashboard for the metrics the API exports. They need the Prometheus Operator
 # (PrometheusRule) and Grafana's dashboard sidecar, which loads ConfigMaps labelled
 # grafana_dashboard="1". See docs/deployment/observability.md.

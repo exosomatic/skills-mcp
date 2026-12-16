@@ -5,6 +5,7 @@ mod api;
 mod auth;
 mod cli;
 mod setup;
+mod sync;
 mod telemetry;
 
 use std::net::SocketAddr;
@@ -63,6 +64,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .map_err(boxed)?;
             println!("deleted {deleted} unreferenced object(s)");
+        }
+        Command::Sync { dir, prefix, prune } => {
+            let store = runtime.block_on(connect_store(&url, &cli.content, pool))?;
+            let prefix = prefix.trim_matches('/');
+            let files = sync::read_dir(&dir)?;
+            // Checks every file before the first write.
+            let desired = sync::plan(prefix, &files)?;
+            let summary = runtime
+                .block_on(sync::apply(&store, &desired, prefix, prune))
+                .map_err(boxed)?;
+            println!("{summary}");
         }
         Command::Serve(opts) => {
             let store = runtime.block_on(connect_store(&url, &cli.content, pool))?;

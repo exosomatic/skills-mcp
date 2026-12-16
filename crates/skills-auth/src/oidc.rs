@@ -117,6 +117,11 @@ pub struct OidcAuthenticator {
 }
 
 impl OidcAuthenticator {
+    /// Scope value that grants read access to MCP tools.
+    pub fn read_scope_name(&self) -> &str {
+        &self.config.read_scope
+    }
+
     /// Checks the configuration, finds the JWKS through discovery when it is not set, and loads the
     /// keys. Fails if the provider cannot be reached, so the server does not start half-configured.
     pub async fn connect(config: OidcConfig) -> Result<Self, BoxError> {
@@ -266,6 +271,31 @@ impl OidcAuthenticator {
             names.push(self.config.admin_scope.clone());
         }
         names
+    }
+
+    /// Removes permissions not included in the OAuth client grant.
+    pub fn restrict_principal_scopes(
+        &self,
+        principal: &Principal,
+        allowed: &[String],
+    ) -> Principal {
+        let has = |scope: Scope, configured: &str| {
+            principal.has(scope) && allowed.iter().any(|name| name == configured)
+        };
+        let mut scopes = Vec::new();
+        if has(Scope::Read, &self.config.read_scope) {
+            scopes.push(Scope::Read);
+        }
+        if has(Scope::Write, &self.config.write_scope) {
+            scopes.push(Scope::Write);
+        }
+        if has(Scope::Admin, &self.config.admin_scope) {
+            scopes.push(Scope::Admin);
+        }
+        Principal {
+            name: principal.name.clone(),
+            scopes,
+        }
     }
 
     /// The browser sign-in settings, or an error when browser sign-in is not configured.

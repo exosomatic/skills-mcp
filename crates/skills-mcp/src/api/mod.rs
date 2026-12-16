@@ -56,7 +56,7 @@ pub struct AppState {
     /// The protected-resource metadata (RFC 9728), when an identity provider is configured.
     pub protected_resource: Option<ProtectedResource>,
     /// CIMD OAuth authorization server, when OIDC browser sign-in is configured.
-    pub oauth_proxy: Option<oauth::OAuthProxy>,
+    pub oauth_proxy: Option<Arc<oauth::OAuthProxy>>,
 }
 
 #[derive(OpenApiDerive)]
@@ -162,7 +162,7 @@ fn guard(state: &AppState, fixed: Option<Scope>) -> crate::auth::Guard {
 
 /// The MCP endpoint at `/mcp` (Streamable HTTP). MCP only reads skills, so it needs `read`.
 pub fn mcp_router(state: AppState, mcp_config: StreamableHttpServerConfig) -> Router {
-    Router::new()
+    let mcp = Router::new()
         .route_service(
             "/mcp",
             skills_mcp_server::http_service(state.skills.clone(), mcp_config),
@@ -171,7 +171,11 @@ pub fn mcp_router(state: AppState, mcp_config: StreamableHttpServerConfig) -> Ro
             guard(&state, Some(Scope::Read)),
             crate::auth::require,
         ))
-        .layer(middleware::from_fn(observe::observe))
+        .layer(middleware::from_fn(observe::observe));
+    let oauth = oauth::routes()
+        .with_state(state.clone())
+        .layer(middleware::from_fn(observe::observe));
+    resource::route(mcp.merge(oauth), state.protected_resource.clone())
 }
 
 /// Builds the router and its OpenAPI document: the management API, its docs, and MCP at `/mcp`.
@@ -184,7 +188,6 @@ pub fn router(
     serve_ui: bool,
 ) -> (Router, OpenApi) {
     let mcp = mcp_router(state.clone(), mcp_config);
-    let metadata = state.protected_resource.clone();
     let (api, openapi) = api_routes()
         .layer(middleware::from_fn_with_state(
             guard(&state, None),
@@ -199,13 +202,10 @@ pub fn router(
         )))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .split_for_parts();
-    // Outermost, so every response is traced and measured, including unauthenticated OAuth responses.
+    // Traces and measures management API responses.
     let api = api
-        .merge(oauth::routes())
         .layer(middleware::from_fn(observe::observe))
         .with_state(state.clone());
-    // Unauthenticated, so an MCP client can read it before it has a token.
-    let api = resource::route(api, metadata);
     let docs = SwaggerUi::new("/docs").url("/api-docs/openapi.json", openapi.clone());
     let router = api.merge(docs).merge(mcp);
     let router = if serve_ui {

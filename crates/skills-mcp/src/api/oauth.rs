@@ -14,8 +14,8 @@ use axum::{Form, Json, Router};
 use serde::{Deserialize, Serialize};
 use skills_auth::oidc::{OidcAuthenticator, TokenSet, pkce_challenge};
 use skills_auth::secrets::Sealer;
-use skills_core::BoxError;
 use skills_core::auth::{LoginRequest, SessionStore, hash_key};
+use skills_core::{AuthError, Authenticator, BoxError, Principal};
 
 use super::AppState;
 
@@ -28,6 +28,13 @@ pub struct OAuthProxy {
     oidc: Arc<OidcAuthenticator>,
     sealer: Arc<Sealer>,
     issuer: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ScopedAccessToken {
+    provider_token: String,
+    scope: Vec<String>,
+    expires_at: i64,
 }
 
 impl OAuthProxy {
@@ -51,6 +58,39 @@ impl OAuthProxy {
 
     pub fn issuer(&self) -> &str {
         &self.issuer
+    }
+
+    fn issue_access_token(
+        &self,
+        provider_token: &str,
+        scope: &str,
+        expires_at: i64,
+    ) -> Result<String, String> {
+        let payload = ScopedAccessToken {
+            provider_token: provider_token.to_string(),
+            scope: scope.split_whitespace().map(str::to_string).collect(),
+            expires_at,
+        };
+        let sealed = seal(self.sealer.as_ref(), &payload, "oauth-access")?;
+        Ok(format!("sm_{sealed}"))
+    }
+}
+
+#[async_trait::async_trait]
+impl Authenticator for OAuthProxy {
+    async fn authenticate(&self, bearer: &str) -> Result<Principal, AuthError> {
+        let Some(sealed) = bearer.strip_prefix("sm_") else {
+            return Err(AuthError::Unauthenticated);
+        };
+        let payload: ScopedAccessToken = open(self.sealer.as_ref(), sealed, "oauth-access")
+            .map_err(|_| AuthError::Unauthenticated)?;
+        if payload.expires_at <= now() {
+            return Err(AuthError::Unauthenticated);
+        }
+        let verified = self.oidc.verify(&payload.provider_token).await?;
+        Ok(self
+            .oidc
+            .restrict_principal_scopes(&verified.principal, &payload.scope))
     }
 }
 
@@ -143,16 +183,7 @@ async fn metadata(State(state): State<AppState>) -> Response {
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
-        scopes_supported: proxy
-            .oidc
-            .browser_login()
-            .map(|browser| {
-                mcp_scopes(&browser.scope)
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        scopes_supported: vec![proxy.oidc.read_scope_name().to_string()],
         client_id_metadata_document_supported: true,
     };
     ([(header::CACHE_CONTROL, "no-cache")], Json(doc)).into_response()
@@ -364,16 +395,6 @@ fn requested_mcp_scopes(requested: &str, allowed: &[&str]) -> Option<String> {
     (!offered.is_empty()).then(|| offered.join(" "))
 }
 
-/// Scope values for the MCP surface only. MCP currently exposes read-only tools, so only the
-/// configured read permission is relevant; write and admin belong to the HTTP management API.
-fn mcp_scopes(provider_scopes: &str) -> Vec<&str> {
-    provider_scopes
-        .split_whitespace()
-        .filter(|scope| *scope != "openid" && *scope != "offline_access")
-        .take(1)
-        .collect()
-}
-
 fn select_scopes(requested: &str, selected: &[String]) -> Option<String> {
     let requested = scopes(requested);
     let selected: HashSet<&str> = selected.iter().map(String::as_str).collect();
@@ -433,20 +454,13 @@ fn consent_page(request_id: &str, pending: &PendingConsent) -> String {
     )
 }
 
-fn consented_scopes_are_subset(requested: &str, granted: &[String]) -> bool {
-    let requested = scopes(requested);
-    !granted.is_empty()
-        && granted
-            .iter()
-            .all(|scope| requested.contains(scope.as_str()))
-}
-
-fn granted_scopes_are_subset_of(granted: &[String], previous: &str) -> bool {
-    granted
-        .iter()
-        .map(String::as_str)
-        .collect::<HashSet<_>>()
-        .is_subset(&scopes(previous))
+fn effective_scopes(consented: &str, granted: &[String]) -> String {
+    let granted: HashSet<&str> = granted.iter().map(String::as_str).collect();
+    consented
+        .split_whitespace()
+        .filter(|scope| granted.contains(scope))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn is_public_ip(ip: std::net::IpAddr) -> bool {
@@ -529,11 +543,10 @@ async fn authorize(
     {
         return Err((StatusCode::BAD_REQUEST, "invalid resource").into_response());
     }
-    let browser = proxy
-        .oidc
-        .browser_login()
-        .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
-    let allowed_scopes = mcp_scopes(&browser.scope);
+    if proxy.oidc.browser_login().is_none() {
+        return Err(StatusCode::NOT_FOUND.into_response());
+    }
+    let allowed_scopes = [proxy.oidc.read_scope_name()];
     let requested = q.scope.unwrap_or_else(|| {
         allowed_scopes
             .first()
@@ -740,16 +753,16 @@ async fn callback(
             (StatusCode::UNAUTHORIZED, "provider token was refused").into_response()
         })?;
     let granted = proxy.oidc.granted_scope_names(&verified.principal);
-    if !consented_scopes_are_subset(&client.scope, &granted) {
+    let effective = effective_scopes(&client.scope, &granted);
+    if effective.is_empty() {
         return Err((
             StatusCode::UNAUTHORIZED,
-            "provider granted scopes outside the request or no MCP permission",
+            "provider token does not grant a consented MCP permission",
         )
             .into_response());
     }
-    // The consent UI can grant a subset of what the MCP client requested. Report and constrain
-    // future refreshes to the scopes actually granted by the provider.
-    client.scope = granted.join(" ");
+    // Preserve the user's consent even when the provider token carries additional permissions.
+    client.scope = effective;
     if tokens.refresh_token.is_none() {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -881,17 +894,12 @@ async fn token(
                 .await
                 .map_err(|_| token_error("invalid_grant"))?;
             let granted = proxy.oidc.granted_scope_names(&verified.principal);
-            if !granted_scopes_are_subset_of(&granted, &wrapped.scope) {
+            let scope = effective_scopes(&wrapped.scope, &granted);
+            if scope.is_empty() {
                 return Err(token_error("invalid_grant"));
             }
             let new_refresh = tokens.refresh_token.clone().unwrap_or(wrapped.token);
-            (
-                tokens,
-                verified,
-                granted.join(" "),
-                wrapped.resource,
-                new_refresh,
-            )
+            (tokens, verified, scope, wrapped.resource, new_refresh)
         }
         _ => return Err(token_error("unsupported_grant_type")),
     };
@@ -904,13 +912,16 @@ async fn token(
     let refresh_token = seal(proxy.sealer.as_ref(), &wrapped, "oauth-refresh")
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     let expires_in = verified.expires_at.saturating_sub(now());
+    let access_token = proxy
+        .issue_access_token(&tokens.access_token, &scope, verified.expires_at)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     Ok((
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::PRAGMA, "no-cache"),
         ],
         Json(TokenResponse {
-            access_token: tokens.access_token,
+            access_token,
             token_type: "Bearer",
             expires_in,
             refresh_token,
@@ -1070,8 +1081,7 @@ mod tests {
 
     #[test]
     fn scopes_are_checked_as_sets() {
-        let allowed = mcp_scopes("openid offline_access skills:read skills:write skills:admin");
-        assert_eq!(allowed, ["skills:read"]);
+        let allowed = ["skills:read"];
         assert_eq!(
             requested_mcp_scopes("skills:read skills:write", &allowed),
             Some("skills:read".into())
@@ -1081,17 +1091,12 @@ mod tests {
         assert_eq!(requested_mcp_scopes("skills:admin", &allowed), None);
 
         let granted = vec!["skills:read".to_string(), "skills:write".to_string()];
-        assert!(consented_scopes_are_subset(
-            "skills:read skills:write",
-            &granted[..1]
-        ));
-        assert!(!consented_scopes_are_subset("skills:read", &granted));
-        assert!(!consented_scopes_are_subset("skills:read", &[]));
-        assert!(granted_scopes_are_subset_of(
-            &granted[..1],
-            "skills:read skills:write"
-        ));
-        assert!(!granted_scopes_are_subset_of(&granted, "skills:read"));
+        assert_eq!(effective_scopes("skills:read", &granted), "skills:read");
+        assert_eq!(effective_scopes("skills:read", &[]), "");
+        assert_eq!(
+            effective_scopes("skills:read", &["skills:write".into()]),
+            ""
+        );
 
         assert_eq!(
             select_scopes("skills:read skills:write", &["skills:read".into()]),
