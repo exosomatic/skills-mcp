@@ -48,9 +48,11 @@ public name and have set `--allowed-host` or `MCP_ALLOWED_HOSTS`, that name must
 [CLI reference](reference/cli.md#api).
 
 **The client is refused with `401 unauthorized` or `403 forbidden`**
-: Send the API key as `Authorization: Bearer <key>`. A `401` means no key was sent, or the key is unknown or
-revoked. A `403` means the key is valid but lacks the scope the request needs: `read` for `GET` and `/mcp`,
-and `write` for other changes. Check keys with `skills-mcp keys list`. See [Authentication](deployment/auth.md).
+: Send the API key as `Authorization: Bearer <key>`. A `401` means no credential was sent or the supplied key
+or OIDC token was rejected. A `403` means the credential is valid but lacks the scope the request needs:
+`read` for `GET` and `/mcp`, and `write` for other changes. Check keys with `skills-mcp keys list`. For rejected
+OIDC tokens, look for `OIDC access token rejected` in the server logs; its `reason` identifies the validation
+failure without logging token contents. See [Authentication](deployment/auth.md).
 
 **The skill I created doesn't show up for the agent**
 : Confirm it exists with `curl http://localhost:8080/api/v1/skills`. Then start a new agent session, since
