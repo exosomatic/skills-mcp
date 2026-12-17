@@ -155,6 +155,16 @@ pub struct ListSkillsArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchSkillsArgs {
+    /// Search terms for skill paths, names, and descriptions.
+    query: String,
+    /// `nextCursor` from the previous search page.
+    cursor: Option<String>,
+    /// Page size, 1 to 100. Defaults to 50.
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReadSkillFileArgs {
     /// Skill path, e.g. `acme/billing/refunds`.
     skill: String,
@@ -206,6 +216,54 @@ impl SkillsServer {
             if let (true, Some(last)) = (summaries.len() == limit, summaries.last()) {
                 structured["nextCursor"] = Value::String(last.path.clone());
             }
+            Ok(success(text, structured))
+        })
+        .await
+    }
+
+    /// Search skills by path, name, or description. Page with `nextCursor`.
+    #[tool(
+        name = "search_skills",
+        description = "Search skills by path, name, or description. Page with nextCursor."
+    )]
+    async fn tool_search_skills(
+        &self,
+        Parameters(args): Parameters<SearchSkillsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        observed("search_skills", async move {
+            let query = args.query.trim();
+            if query.is_empty() || query.len() > 256 {
+                return Ok(failure("query must be between 1 and 256 characters".into()));
+            }
+            let limit = args
+                .limit
+                .unwrap_or(TOOL_PAGE_DEFAULT)
+                .clamp(1, TOOL_PAGE_MAX);
+            let page = match self
+                .library
+                .search_skills(query, args.cursor.as_deref(), limit)
+                .await
+            {
+                Ok(summaries) => summaries,
+                Err(e) => return Ok(failure(internal_message(e))),
+            };
+            let text = if page.skills.is_empty() {
+                "No skills found.".to_string()
+            } else {
+                page.skills
+                    .iter()
+                    .map(|s| format!("{} — {}", s.path, description_of(s)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let structured = json!({
+                "skills": page.skills.iter().map(|s| json!({
+                    "path": s.path,
+                    "description": description_of(s),
+                    "files": s.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "nextCursor": page.next_cursor,
+            });
             Ok(success(text, structured))
         })
         .await
@@ -441,7 +499,7 @@ mod tests {
     use rmcp::{RoleClient, ServiceExt};
     use serde_json::json;
     use skills_core::path::split_candidates;
-    use skills_core::{FileContent, FileEntry, Skill, SkillSource, Writers};
+    use skills_core::{FileContent, FileEntry, Skill, SkillSearchPage, SkillSource, Writers};
 
     use super::*;
 
@@ -498,6 +556,40 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SkillSource for FakeLibrary {
+        async fn search_skills(
+            &self,
+            query: &str,
+            after: Option<&str>,
+            limit: usize,
+        ) -> Result<SkillSearchPage, BoxError> {
+            let query = query.to_lowercase();
+            let skills = self.skills.lock().unwrap();
+            let mut summaries: Vec<SkillSummary> = skills
+                .values()
+                .filter(|s| {
+                    after.is_none_or(|a| s.path.as_str() > a)
+                        && format!(
+                            "{} {} {}",
+                            s.path,
+                            s.frontmatter["name"].as_str().unwrap_or_default(),
+                            s.frontmatter["description"].as_str().unwrap_or_default()
+                        )
+                        .to_lowercase()
+                        .contains(&query)
+                })
+                .map(summary)
+                .collect();
+            let has_more = summaries.len() > limit;
+            summaries.truncate(limit);
+            let next_cursor = has_more
+                .then(|| summaries.last().map(|skill| skill.path.clone()))
+                .flatten();
+            Ok(SkillSearchPage {
+                skills: summaries,
+                next_cursor,
+            })
+        }
+
         async fn read_own_files(
             &self,
             _skill_path: &str,
@@ -633,8 +725,6 @@ mod tests {
         let tools = client.list_tools(None).await.unwrap();
         let mut names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
         names.sort_unstable();
-        assert_eq!(names, ["list_skills", "read_skill_file"]);
-
         let list_description = tools
             .tools
             .iter()
@@ -650,6 +740,7 @@ mod tests {
             .and_then(|tool| tool.description.as_deref())
             .unwrap();
         assert!(read_description.contains("SKILL.md instructions"));
+        assert_eq!(names, ["list_skills", "read_skill_file", "search_skills"]);
     }
 
     #[tokio::test]

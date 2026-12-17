@@ -39,7 +39,8 @@ flowchart LR
 ## Data model
 
 - `skills`: one row per skill. `path` is unique (e.g. `acme/billing/refunds`), and `frontmatter` holds the
-  parsed `SKILL.md` frontmatter as JSONB.
+  parsed `SKILL.md` frontmatter as JSONB. A generated `tsvector` over the path, name, and description has
+  a GIN index for full-text search.
 - `skill_files`: one row per file, unique on `(skill_id, file_path)`. It holds the MIME type, the `sha256:`
   digest, the size, and `object_key`, the object that holds the content.
 - Content objects: `content/<uuid>`, one per upload.
