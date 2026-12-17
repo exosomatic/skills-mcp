@@ -487,6 +487,90 @@
           "legendFormat": "{{skills_identity_name}}"
         }
       ]
+    },
+    {
+      "id": 15,
+      "title": "MCP tool calls by tool (since process start)",
+      "description": "Exact cumulative counter totals since each skills-mcp process started. Totals reset when a process restarts.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (mcp_tool_name) (skills_mcp_tool_calls{job=~\".*/skills-mcp\"})",
+          "instant": true,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Skill reads by skill (since process start)",
+      "description": "Exact successful get/read counter totals since each skills-mcp process started. Listing skills is excluded because one list request returns many skills. Totals reset when a process restarts.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (skill_path) (skills_mcp_resource_accesses{job=~\".*/skills-mcp\",mcp_operation=~\"skills/get|read_skill_file|resources/read\"})",
+          "instant": true,
+          "format": "table"
+        }
+      ]
     }
   ]
 }
