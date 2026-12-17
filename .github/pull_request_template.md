@@ -1,6 +1,14 @@
 ## What and why
 
-<!-- What changes, and why. Describe any behaviour change for users or operators. -->
+<!-- Describe the change and why it is needed. Note user-facing or operational behaviour changes. -->
+
+## Related issue
+
+<!-- Link the issue this PR addresses, for example: Closes #123. -->
+
+## Verification
+
+<!-- List the relevant checks run, or explain why they were not needed. -->
 
 ## Checklist
 
