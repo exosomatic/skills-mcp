@@ -46,6 +46,8 @@ pub struct SkillDto {
     #[schema(value_type = Object)]
     pub frontmatter: Value,
     pub files: Vec<FileEntryDto>,
+    /// True when a declarative source owns this skill and API writes are disabled.
+    pub managed: bool,
 }
 
 impl From<&SkillSummary> for SkillDto {
@@ -61,6 +63,7 @@ impl From<&SkillSummary> for SkillDto {
                 .to_string(),
             frontmatter: s.frontmatter.clone(),
             files: s.files.iter().map(FileEntryDto::from).collect(),
+            managed: s.managed,
         }
     }
 }

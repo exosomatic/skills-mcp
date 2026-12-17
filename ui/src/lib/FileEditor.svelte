@@ -11,8 +11,14 @@
 		file,
 		loaded,
 		frontmatter,
-	}: { skill: string; file: string; loaded: FileDto; frontmatter: Record<string, unknown> } =
-		$props();
+		managed,
+	}: {
+		skill: string;
+		file: string;
+		loaded: FileDto;
+		frontmatter: Record<string, unknown>;
+		managed: boolean;
+	} = $props();
 
 	const isText = $derived(loaded.encoding === 'utf8');
 	const isSkillMd = $derived(file === 'SKILL.md');
@@ -104,6 +110,12 @@
 	<Frontmatter fields={frontmatter} />
 </div>
 
+{#if managed}
+	<p class="scope muted small">
+		This skill is managed by a declarative source. Update its source to change these files.
+	</p>
+{/if}
+
 {#if conflict}
 	<div class="banner" role="alert">
 		<strong>This file changed since you opened it.</strong>
@@ -130,6 +142,7 @@
 			value={content}
 			oninput={(event) => (typed = event.currentTarget.value)}
 			disabled={busy}
+			readonly={managed}
 			spellcheck="false"></textarea>
 		<footer>
 			<div class="status small">
@@ -141,14 +154,19 @@
 					<span class="muted">All changes saved</span>
 				{/if}
 			</div>
-			<button type="submit" class="primary" disabled={busy || !dirty}>Save</button>
+			{#if !managed}<button type="submit" class="primary" disabled={busy || !dirty}>Save</button
+				>{/if}
 		</footer>
 	</form>
 {:else}
 	<section class="panel binary">
 		<div class="empty">
 			<p>This is a binary file, so it can't be edited here.</p>
-			<p class="small">Replace it by uploading a new version from the skill page.</p>
+			<p class="small">
+				{managed
+					? 'This source-managed file is read-only.'
+					: 'Replace it by uploading a new version from the skill page.'}
+			</p>
 		</div>
 	</section>
 {/if}
@@ -165,11 +183,13 @@
 				SKILL.md defines the skill, so it can't be deleted on its own. Delete the whole skill
 				instead.
 			</p>
+		{:else if managed}
+			<p class="small muted">This source-managed file is read-only.</p>
 		{:else}
 			<p class="small muted">Removes this file from the skill. This can't be undone.</p>
 		{/if}
 	</div>
-	{#if !isSkillMd}
+	{#if !isSkillMd && !managed}
 		<button class="danger" onclick={remove} disabled={busy}>Delete file</button>
 	{/if}
 </section>

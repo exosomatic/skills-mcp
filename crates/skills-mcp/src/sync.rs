@@ -11,10 +11,9 @@ use std::fmt;
 use std::path::Path;
 
 use skills_core::path::validate_segments;
-use skills_core::{BoxError, SKILL_FILE, SkillFile, SkillSource, SkillWriter, check_write};
-
-/// The writer sync records for the skills and files it changes.
-pub(crate) const ACTOR: &str = "sync";
+use skills_core::{
+    BoxError, DeclarativeSkill, SKILL_FILE, SkillFile, SkillReconciler, SkillSource, check_write,
+};
 
 /// Skills read per page when listing the store.
 const PAGE: usize = 500;
@@ -200,7 +199,7 @@ pub(crate) async fn apply<S>(
     prune: bool,
 ) -> Result<Summary, BoxError>
 where
-    S: SkillSource + SkillWriter,
+    S: SkillSource + SkillReconciler,
 {
     let mut summary = Summary::default();
     if prune {
@@ -213,21 +212,35 @@ where
         let stored = list_all(store).await?;
         for path in prune_targets(&stored, desired, prefix) {
             store
-                .delete_skill(&path)
+                .reconcile_source(&source_id(prefix, &path), Vec::new())
                 .await
                 .map_err(|e| format!("deleting {path}: {e}"))?;
-            summary.deleted_skills += 1;
+            if store
+                .get_skill(&path)
+                .await
+                .map_err(|e| format!("checking {path}: {e}"))?
+                .is_none()
+            {
+                summary.deleted_skills += 1;
+            }
         }
     }
 
     for (path, files) in desired {
-        let Some(stored) = store
+        let stored = store
             .read_own_files(path)
             .await
-            .map_err(|e| format!("reading {path}: {e}"))?
-        else {
+            .map_err(|e| format!("reading {path}: {e}"))?;
+        let Some(stored) = stored else {
             store
-                .create_skill(ACTOR, path, files.clone())
+                .reconcile_source(
+                    &source_id(prefix, path),
+                    vec![DeclarativeSkill {
+                        path: path.clone(),
+                        files: files.clone(),
+                        editable: false,
+                    }],
+                )
                 .await
                 .map_err(|e| format!("creating {path}: {e}"))?;
             summary.created += 1;
@@ -237,33 +250,40 @@ where
             .into_iter()
             .map(|f| (f.file.path, f.file.digest))
             .collect();
-        let mut changed = false;
-        for file in files {
-            let expected = stored.get(&file.path);
-            if expected != Some(&file.digest) {
-                store
-                    .write_file(ACTOR, path, file.clone(), expected.map(String::as_str))
-                    .await
-                    .map_err(|e| format!("writing {path}/{}: {e}", file.path))?;
-                summary.written += 1;
-                changed = true;
-            }
-        }
-        for (file_path, digest) in &stored {
-            if !files.iter().any(|f| &f.path == file_path) {
-                store
-                    .delete_file(ACTOR, path, file_path, Some(digest))
-                    .await
-                    .map_err(|e| format!("removing {path}/{file_path}: {e}"))?;
-                summary.removed_files += 1;
-                changed = true;
-            }
-        }
+        let written = files
+            .iter()
+            .filter(|file| stored.get(&file.path) != Some(&file.digest))
+            .count();
+        let removed = stored
+            .keys()
+            .filter(|file| !files.iter().any(|desired| &desired.path == *file))
+            .count();
+        store
+            .reconcile_source(
+                &source_id(prefix, path),
+                vec![DeclarativeSkill {
+                    path: path.clone(),
+                    files: files.clone(),
+                    editable: false,
+                }],
+            )
+            .await
+            .map_err(|e| format!("reconciling {path}: {e}"))?;
+        summary.written += written;
+        summary.removed_files += removed;
+        let changed = written > 0 || removed > 0;
         if !changed {
             summary.unchanged += 1;
         }
     }
     Ok(summary)
+}
+
+fn source_id(prefix: &str, path: &str) -> String {
+    format!(
+        "filesystem:{}",
+        skills_core::digest(format!("{prefix}\0{path}").as_bytes())
+    )
 }
 
 async fn list_all<S: SkillSource>(store: &S) -> Result<Vec<String>, BoxError> {
@@ -288,6 +308,7 @@ async fn list_all<S: SkillSource>(store: &S) -> Result<Vec<String>, BoxError> {
 mod tests {
     use std::sync::Arc;
 
+    use skills_core::SkillWriter;
     use skills_store::PgSkillStore;
     use skills_store::blob::MemoryBlobs;
 

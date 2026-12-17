@@ -3,7 +3,8 @@
 //! needs `TEST_DATABASE_URL`. Each test uses its own skill path prefix and cleans up.
 
 use skills_core::{
-    AuthError, Authenticator, Scope, SkillFile, SkillSource, SkillWriter, WriteError,
+    AuthError, Authenticator, DeclarativeSkill, Scope, SkillFile, SkillReconciler, SkillSource,
+    SkillWriter, WriteError,
 };
 use std::sync::Arc;
 
@@ -793,4 +794,156 @@ async fn writes_record_who_created_and_last_changed_a_skill() {
 
     store.delete_skill(&name).await.expect("cleanup");
     assert!(store.skill_writers(&name).await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Postgres; run with `just test-integration`"]
+async fn declarative_skill_is_read_only_until_opted_editable_and_survives_source_removal() {
+    let store = store().await;
+    let path = format!("it-managed-{}", std::process::id());
+    let _cleanup = Cleanup::new(&store, &path);
+    let declared = || DeclarativeSkill {
+        path: path.clone(),
+        files: files(&path, &[("notes.md", "source")]),
+        editable: false,
+    };
+
+    store
+        .reconcile_source("test:managed", vec![declared()])
+        .await
+        .unwrap();
+    assert!(store.get_skill(&path).await.unwrap().unwrap().managed);
+    assert!(matches!(
+        store
+            .write_file(
+                "api",
+                &path,
+                SkillFile::new("notes.md".into(), b"api".to_vec()),
+                Some(&skills_core::digest(b"source")),
+            )
+            .await,
+        Err(WriteError::Managed(_))
+    ));
+    assert!(matches!(
+        store.delete_skill(&path).await,
+        Err(WriteError::Managed(_))
+    ));
+
+    let mut editable = declared();
+    editable.editable = true;
+    store
+        .reconcile_source("test:managed", vec![editable])
+        .await
+        .unwrap();
+    assert!(!store.get_skill(&path).await.unwrap().unwrap().managed);
+    store
+        .write_file(
+            "api",
+            &path,
+            SkillFile::new("notes.md".into(), b"edited".to_vec()),
+            Some(&skills_core::digest(b"source")),
+        )
+        .await
+        .unwrap();
+
+    store
+        .reconcile_source("test:managed", vec![declared_editable(&path)])
+        .await
+        .unwrap();
+    let edited = store.read_own_files(&path).await.unwrap().unwrap();
+    assert_eq!(
+        edited
+            .iter()
+            .find(|file| file.file.path == "notes.md")
+            .unwrap()
+            .file
+            .content,
+        b"edited"
+    );
+
+    store
+        .reconcile_source("test:managed", Vec::new())
+        .await
+        .unwrap();
+    let retained = store.get_skill(&path).await.unwrap().unwrap();
+    assert!(!retained.managed);
+    assert!(store.read_own_files(&path).await.unwrap().is_some());
+}
+
+fn declared_editable(path: &str) -> DeclarativeSkill {
+    DeclarativeSkill {
+        path: path.to_string(),
+        files: files(path, &[("notes.md", "source")]),
+        editable: true,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Postgres; run with `just test-integration`"]
+async fn declarative_sources_reject_file_conflicts_and_delete_noneditable_skills() {
+    let store = store().await;
+    let path = format!("it-source-conflict-{}", std::process::id());
+    let _cleanup = Cleanup::new(&store, &path);
+    store
+        .reconcile_source(
+            "test:first",
+            vec![DeclarativeSkill {
+                path: path.clone(),
+                files: files(&path, &[("notes.md", "first")]),
+                editable: false,
+            }],
+        )
+        .await
+        .unwrap();
+    let conflict = store
+        .reconcile_source(
+            "test:second",
+            vec![DeclarativeSkill {
+                path: path.clone(),
+                files: files(&path, &[("notes.md", "different")]),
+                editable: false,
+            }],
+        )
+        .await;
+    assert!(conflict.is_err());
+    assert!(store.get_skill(&path).await.unwrap().unwrap().managed);
+    store
+        .reconcile_source("test:first", Vec::new())
+        .await
+        .unwrap();
+    assert!(store.get_skill(&path).await.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Postgres; run with `just test-integration`"]
+async fn removing_a_partial_source_removes_only_its_files() {
+    let store = store().await;
+    let path = format!("it-source-part-{}", std::process::id());
+    let _cleanup = Cleanup::new(&store, &path);
+    store
+        .create_skill("api", &path, files(&path, &[("keep.md", "keep")]))
+        .await
+        .unwrap();
+    store
+        .reconcile_source(
+            "test:partial",
+            vec![DeclarativeSkill {
+                path: path.clone(),
+                files: vec![SkillFile::new("contribution.md".into(), b"remove".to_vec())],
+                editable: false,
+            }],
+        )
+        .await
+        .unwrap();
+    assert!(store.get_skill(&path).await.unwrap().unwrap().managed);
+
+    store
+        .reconcile_source("test:partial", Vec::new())
+        .await
+        .unwrap();
+    let skill = store.get_skill(&path).await.unwrap().unwrap();
+    assert!(!skill.managed);
+    let files = store.read_own_files(&path).await.unwrap().unwrap();
+    assert!(files.iter().any(|file| file.file.path == "keep.md"));
+    assert!(!files.iter().any(|file| file.file.path == "contribution.md"));
 }

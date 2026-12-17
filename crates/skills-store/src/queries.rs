@@ -272,6 +272,7 @@ pub(crate) async fn load_summary(
         files,
         path: row.path,
         frontmatter: row.frontmatter,
+        managed: row.managed,
     })
 }
 
@@ -280,14 +281,38 @@ pub(crate) async fn lock_skill(
     conn: &mut AsyncPgConnection,
     skill_path: &str,
 ) -> Result<i64, TxError> {
-    skills::table
+    lock_skill_mode(conn, skill_path, false).await
+}
+
+/// Locks a skill for an explicit declarative reconciliation operation.
+pub(crate) async fn lock_skill_reconcile(
+    conn: &mut AsyncPgConnection,
+    skill_path: &str,
+) -> Result<i64, TxError> {
+    lock_skill_mode(conn, skill_path, true).await
+}
+
+async fn lock_skill_mode(
+    conn: &mut AsyncPgConnection,
+    skill_path: &str,
+    allow_managed: bool,
+) -> Result<i64, TxError> {
+    let row: Option<(i64, bool)> = skills::table
         .filter(skills::path.eq(skill_path))
-        .select(skills::id)
+        .select((skills::id, skills::managed))
         .for_update()
-        .first::<i64>(conn)
+        .first(conn)
         .await
-        .optional()?
-        .ok_or_else(|| TxError::Write(WriteError::UnknownSkill(skill_path.to_string())))
+        .optional()?;
+    let Some((id, managed)) = row else {
+        return Err(TxError::Write(WriteError::UnknownSkill(
+            skill_path.to_string(),
+        )));
+    };
+    if managed && !allow_managed {
+        return Err(TxError::Write(WriteError::Managed(skill_path.to_string())));
+    }
+    Ok(id)
 }
 
 /// The skill that stores `file_path` within `skill_path`: the deepest existing nested skill

@@ -230,6 +230,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Submit the complete desired state for one source. An empty `skills` array releases its objects. */
+        put: operations["put_source"];
+        post?: never;
+        /** Remove one declarative source. Skills opted into editing are detached and retained. */
+        delete: operations["delete_source"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/livez": {
         parameters: {
             query?: never;
@@ -381,11 +415,22 @@ export interface components {
             /** @description Parsed `SKILL.md` frontmatter, passed through verbatim. */
             frontmatter: Record<string, never>;
             files: components["schemas"]["FileEntryDto"][];
+            /** @description True when a declarative source owns this skill and API writes are disabled. */
+            managed: boolean;
         };
         SkillPageDto: {
             skills: components["schemas"]["SkillDto"][];
             /** @description Pass as `cursor` to fetch the next page. Absent on the last page. */
             next_cursor?: string | null;
+        };
+        SourceSkill: {
+            path: string;
+            /** @description When true, API writes are allowed and this skill is retained if the source is removed. */
+            editable?: boolean;
+            files: components["schemas"]["FileInput"][];
+        };
+        SourceSnapshot: {
+            skills: components["schemas"]["SourceSkill"][];
         };
     };
     responses: never;
@@ -1030,6 +1075,119 @@ export interface operations {
             };
             /** @description SKILL.md cannot be deleted */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_sources: {
+        parameters: {
+            query: {
+                prefix: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Source IDs under the requested prefix */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+        };
+    };
+    put_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable source identity, e.g. k8s:namespace/name */
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceSnapshot"];
+            };
+        };
+        responses: {
+            /** @description Source snapshot reconciled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed source snapshot */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The caller lacks the admin scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The snapshot conflicts with another source */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The snapshot contains an invalid skill */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable source identity */
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Source removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller lacks the admin scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

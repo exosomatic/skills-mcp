@@ -444,6 +444,7 @@ mod tests {
                     size: f.size,
                 })
                 .collect(),
+            managed: false,
         }
     }
 

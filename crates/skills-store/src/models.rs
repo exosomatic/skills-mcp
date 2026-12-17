@@ -8,6 +8,7 @@ use crate::schema::{skill_files, skills};
 pub struct SkillRow {
     pub path: String,
     pub frontmatter: Value,
+    pub managed: bool,
 }
 
 #[derive(Insertable, Debug)]

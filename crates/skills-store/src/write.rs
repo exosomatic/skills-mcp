@@ -14,18 +14,18 @@ use diesel_async::{AsyncConnection, RunQueryDsl};
 use futures::{StreamExt, TryStreamExt};
 use skills_core::path::{SKILL_FILE, validate_segments};
 use skills_core::{
-    BoxError, MAX_BYTES_PER_SKILL, MAX_FILES_PER_SKILL, Skill, SkillFile, SkillSummary,
-    SkillWriter, WriteError, check_write,
+    BoxError, DeclarativeSkill, MAX_BYTES_PER_SKILL, MAX_FILES_PER_SKILL, Skill, SkillFile,
+    SkillReconciler, SkillSummary, SkillWriter, WriteError, check_write,
 };
 use tokio::io::{AsyncRead, BufReader};
 
 use crate::blob::new_content_key;
 use crate::queries::{
     Placed, TxError, check_expected, check_path_free, check_skill_limits, current_digest,
-    dir_prefixes, insert_placed, insert_skill_for_path, load_summary, lock_skill, owner_of,
-    record_writer,
+    dir_prefixes, insert_placed, insert_skill_for_path, load_summary, lock_skill,
+    lock_skill_reconcile, owner_of, record_writer,
 };
-use crate::schema::{skill_files, skills};
+use crate::schema::{skill_file_sources, skill_files, skill_source_skills, skill_sources, skills};
 use crate::stream::{DigestTap, Measured};
 use crate::{COMPRESSION_LEVEL, PgSkillStore, UPLOAD_CONCURRENCY, metrics};
 use skills_core::StoredFile;
@@ -147,6 +147,7 @@ impl PgSkillStore {
         actor: &str,
         skill_path: &str,
         files: Vec<SkillFile>,
+        allow_managed_parent: bool,
     ) -> Result<SkillSummary, WriteError> {
         validate_segments(skill_path).map_err(|e| WriteError::Invalid(e.to_string()))?;
         check_create_limits(&files)?;
@@ -229,6 +230,19 @@ impl PgSkillStore {
                 if exists > 0 {
                     return Err(TxError::Write(WriteError::AlreadyExists(path.clone())));
                 }
+                if !allow_managed_parent {
+                    let ancestors = crate::queries::path_prefixes(path);
+                    let managed: Option<String> = skills::table
+                        .filter(skills::path.eq_any(ancestors))
+                        .filter(skills::managed.eq(true))
+                        .select(skills::path)
+                        .first(conn)
+                        .await
+                        .optional()?;
+                    if let Some(parent) = managed {
+                        return Err(TxError::Write(WriteError::Managed(parent)));
+                    }
+                }
                 check_path_free(conn, path).await?;
             }
             for (path, frontmatter, files) in &planned {
@@ -253,6 +267,7 @@ impl PgSkillStore {
         skill_path: &str,
         file: SkillFile,
         expected_digest: Option<&str>,
+        allow_managed: bool,
     ) -> Result<(), WriteError> {
         let frontmatter = check_write(skill_path, &file.path, &file.content)?;
         self.precheck_digest(skill_path, &file.path, expected_digest)
@@ -269,9 +284,17 @@ impl PgSkillStore {
             .await
             .map_err(|e| WriteError::Backend(Box::new(e)))?;
         let result = AsyncConnection::transaction::<_, TxError, _>(&mut *conn, async |conn| {
-            lock_skill(conn, skill_path).await?;
+            if allow_managed {
+                lock_skill_reconcile(conn, skill_path).await?;
+            } else {
+                lock_skill(conn, skill_path).await?;
+            }
             let (owner, rel) = owner_of(conn, skill_path, &file.path).await?;
-            let owner_id = lock_skill(conn, &owner).await?;
+            let owner_id = if allow_managed {
+                lock_skill_reconcile(conn, &owner).await?
+            } else {
+                lock_skill(conn, &owner).await?
+            };
 
             // A SKILL.md in a directory with no skill yet creates a nested skill.
             if rel.ends_with(&format!("/{SKILL_FILE}")) {
@@ -434,28 +457,50 @@ impl PgSkillStore {
         })
     }
 
-    async fn delete_skill_inner(&self, skill_path: &str) -> Result<(), WriteError> {
+    async fn delete_skill_inner(
+        &self,
+        skill_path: &str,
+        allow_managed: bool,
+    ) -> Result<(), WriteError> {
         validate_segments(skill_path).map_err(|e| WriteError::Invalid(e.to_string()))?;
         let mut conn = self
             .conn()
             .await
             .map_err(|e| WriteError::Backend(Box::new(e)))?;
-        // Nested skills live below their parent's path, so they go too. Their content is removed
-        // by garbage collection.
-        let deleted = diesel::delete(
-            skills::table.filter(
-                skills::path
-                    .eq(skill_path)
-                    .or(skills::path.like(crate::queries::descendant_pattern(skill_path))),
-            ),
-        )
-        .execute(&mut conn)
+        AsyncConnection::transaction::<_, TxError, _>(&mut *conn, async |conn| {
+            let rows: Vec<(String, bool)> = skills::table
+                .filter(
+                    skills::path
+                        .eq(skill_path)
+                        .or(skills::path.like(crate::queries::descendant_pattern(skill_path))),
+                )
+                .select((skills::path, skills::managed))
+                .for_update()
+                .load(conn)
+                .await?;
+            if rows.is_empty() {
+                return Err(TxError::Write(WriteError::UnknownSkill(
+                    skill_path.to_string(),
+                )));
+            }
+            if !allow_managed && let Some((path, _)) = rows.iter().find(|(_, managed)| *managed) {
+                return Err(TxError::Write(WriteError::Managed(path.clone())));
+            }
+            // Nested skills live below their parent's path, so they go too. Their content is
+            // removed by garbage collection.
+            diesel::delete(
+                skills::table.filter(
+                    skills::path
+                        .eq(skill_path)
+                        .or(skills::path.like(crate::queries::descendant_pattern(skill_path))),
+                ),
+            )
+            .execute(conn)
+            .await?;
+            Ok(())
+        })
         .await
-        .map_err(|e| WriteError::Backend(Box::new(e)))?;
-        if deleted == 0 {
-            return Err(WriteError::UnknownSkill(skill_path.to_string()));
-        }
-        Ok(())
+        .map_err(TxError::into_write_error)
     }
 
     async fn delete_file_inner(
@@ -464,6 +509,7 @@ impl PgSkillStore {
         skill_path: &str,
         file_path: &str,
         expected_digest: Option<&str>,
+        allow_managed: bool,
     ) -> Result<(), WriteError> {
         validate_segments(skill_path).map_err(|e| WriteError::Invalid(e.to_string()))?;
         validate_segments(file_path).map_err(|e| WriteError::Invalid(e.to_string()))?;
@@ -472,14 +518,22 @@ impl PgSkillStore {
             .await
             .map_err(|e| WriteError::Backend(Box::new(e)))?;
         AsyncConnection::transaction::<_, TxError, _>(&mut *conn, async |conn| {
-            lock_skill(conn, skill_path).await?;
+            if allow_managed {
+                lock_skill_reconcile(conn, skill_path).await?;
+            } else {
+                lock_skill(conn, skill_path).await?;
+            }
             let (owner, rel) = owner_of(conn, skill_path, file_path).await?;
             if rel == SKILL_FILE {
                 return Err(TxError::Write(WriteError::Invalid(
                     "SKILL.md cannot be deleted; remove the whole skill instead".into(),
                 )));
             }
-            let owner_id = lock_skill(conn, &owner).await?;
+            let owner_id = if allow_managed {
+                lock_skill_reconcile(conn, &owner).await?
+            } else {
+                lock_skill(conn, &owner).await?
+            };
             let current = current_digest(conn, owner_id, &rel)
                 .await?
                 .ok_or_else(|| TxError::Write(WriteError::UnknownFile(file_path.to_string())))?;
@@ -508,7 +562,9 @@ impl SkillWriter for PgSkillStore {
         files: Vec<SkillFile>,
     ) -> Result<SkillSummary, WriteError> {
         let started = Instant::now();
-        let result = self.create_skill_inner(actor, skill_path, files).await;
+        let result = self
+            .create_skill_inner(actor, skill_path, files, false)
+            .await;
         metrics::store_operation("create_skill", started, result.is_ok());
         result
     }
@@ -516,7 +572,7 @@ impl SkillWriter for PgSkillStore {
     #[tracing::instrument(name = "store.skills.delete", skip_all, fields(skill.path = skill_path))]
     async fn delete_skill(&self, skill_path: &str) -> Result<(), WriteError> {
         let started = Instant::now();
-        let result = self.delete_skill_inner(skill_path).await;
+        let result = self.delete_skill_inner(skill_path, false).await;
         metrics::store_operation("delete_skill", started, result.is_ok());
         result
     }
@@ -531,7 +587,7 @@ impl SkillWriter for PgSkillStore {
     ) -> Result<(), WriteError> {
         let started = Instant::now();
         let result = self
-            .write_file_inner(actor, skill_path, file, expected_digest)
+            .write_file_inner(actor, skill_path, file, expected_digest, false)
             .await;
         metrics::store_operation("write_file", started, result.is_ok());
         result
@@ -547,7 +603,7 @@ impl SkillWriter for PgSkillStore {
     ) -> Result<(), WriteError> {
         let started = Instant::now();
         let result = self
-            .delete_file_inner(actor, skill_path, file_path, expected_digest)
+            .delete_file_inner(actor, skill_path, file_path, expected_digest, false)
             .await;
         metrics::store_operation("delete_file", started, result.is_ok());
         result
@@ -563,6 +619,369 @@ impl SkillWriter for PgSkillStore {
     ) -> Result<StoredFile, WriteError> {
         PgSkillStore::write_file_stream(self, actor, skill_path, file_path, body, expected_digest)
             .await
+    }
+}
+
+#[async_trait]
+impl SkillReconciler for PgSkillStore {
+    async fn reconcile_source(
+        &self,
+        source_id: &str,
+        desired: Vec<DeclarativeSkill>,
+    ) -> Result<(), BoxError> {
+        if source_id.is_empty() || source_id.len() > 256 {
+            return Err(Box::new(WriteError::Invalid(
+                "source ID must contain 1 to 256 bytes".into(),
+            )));
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        for skill in &desired {
+            validate_segments(&skill.path).map_err(|e| {
+                Box::new(WriteError::Invalid(format!("{}: {e}", skill.path))) as BoxError
+            })?;
+            if !paths.insert(skill.path.as_str()) {
+                return Err(Box::new(WriteError::Invalid(format!(
+                    "duplicate skill path {} in source snapshot",
+                    skill.path
+                ))));
+            }
+            if skill.files.is_empty() {
+                return Err(Box::new(WriteError::Invalid(format!(
+                    "{}: a source contribution must declare at least one file",
+                    skill.path
+                ))));
+            }
+            check_create_limits(&skill.files).map_err(|e| {
+                Box::new(WriteError::Invalid(format!("{}: {e}", skill.path))) as BoxError
+            })?;
+            let mut seen = std::collections::HashSet::new();
+            for file in &skill.files {
+                if !seen.insert(file.path.as_str()) {
+                    return Err(Box::new(WriteError::Invalid(format!(
+                        "{}: duplicate file {}",
+                        skill.path, file.path
+                    ))));
+                }
+                if file.path.ends_with(&format!("/{SKILL_FILE}")) {
+                    return Err(Box::new(WriteError::Invalid(format!(
+                        "{} contains a nested {SKILL_FILE}; declare nested skills as separate source objects",
+                        skill.path
+                    ))));
+                }
+                if file.digest != skills_core::digest(&file.content) {
+                    return Err(Box::new(WriteError::Invalid(format!(
+                        "{}/{} has an incorrect digest",
+                        skill.path, file.path
+                    ))));
+                }
+                check_write(&skill.path, &file.path, &file.content).map_err(|e| {
+                    Box::new(WriteError::Invalid(format!(
+                        "{}/{}: {e}",
+                        skill.path, file.path
+                    ))) as BoxError
+                })?;
+            }
+        }
+
+        // Reject a snapshot before changing anything if another source owns the same file with
+        // different content. Equal declarations may share ownership.
+        let mut conn = self.conn().await?;
+        for skill in &desired {
+            let skill_id: Option<i64> = skills::table
+                .filter(skills::path.eq(&skill.path))
+                .select(skills::id)
+                .first(&mut conn)
+                .await
+                .optional()?;
+            let Some(skill_id) = skill_id else {
+                if !skill.files.iter().any(|file| file.path == SKILL_FILE) {
+                    return Err(Box::new(WriteError::Invalid(format!(
+                        "{}: {SKILL_FILE} is required to create a skill",
+                        skill.path
+                    ))));
+                }
+                continue;
+            };
+            for file in &skill.files {
+                let owners: Vec<(String, String)> = skill_file_sources::table
+                    .filter(skill_file_sources::skill_id.eq(skill_id))
+                    .filter(skill_file_sources::file_path.eq(&file.path))
+                    .filter(skill_file_sources::source_id.ne(source_id))
+                    .select((skill_file_sources::source_id, skill_file_sources::digest))
+                    .load(&mut conn)
+                    .await?;
+                if let Some((_, actual)) = owners.iter().find(|(_, digest)| digest != &file.digest)
+                {
+                    return Err(Box::new(WriteError::Conflict {
+                        expected: file.digest.clone(),
+                        actual: actual.clone(),
+                    }));
+                }
+            }
+        }
+
+        let prior: Vec<(i64, String, bool)> = skill_source_skills::table
+            .inner_join(skills::table)
+            .filter(skill_source_skills::source_id.eq(source_id))
+            .select((skills::id, skills::path, skill_source_skills::editable))
+            .load(&mut conn)
+            .await?;
+        let prior_declared: std::collections::HashMap<(String, String), String> =
+            skill_file_sources::table
+                .inner_join(skills::table)
+                .filter(skill_file_sources::source_id.eq(source_id))
+                .select((
+                    skills::path,
+                    skill_file_sources::file_path,
+                    skill_file_sources::digest,
+                ))
+                .load::<(String, String, String)>(&mut conn)
+                .await?
+                .into_iter()
+                .map(|(skill, file, digest)| ((skill, file), digest))
+                .collect();
+        if !desired.is_empty() {
+            diesel::insert_into(skill_sources::table)
+                .values(skill_sources::source_id.eq(source_id))
+                .on_conflict(skill_sources::source_id)
+                .do_update()
+                .set(skill_sources::updated_at.eq(diesel::dsl::now))
+                .execute(&mut conn)
+                .await?;
+        }
+        drop(conn);
+
+        // Apply files using the same validation and digest checks as API writes, through the
+        // explicitly trusted reconciliation path. The complete snapshot was validated above.
+        for skill in &desired {
+            let current = skills_core::SkillSource::read_own_files(self, &skill.path).await?;
+            let Some(current) = current else {
+                self.create_skill_inner(source_id, &skill.path, skill.files.clone(), true)
+                    .await?;
+                continue;
+            };
+            let current: std::collections::BTreeMap<String, String> = current
+                .into_iter()
+                .map(|f| (f.file.path, f.file.digest))
+                .collect();
+            for file in &skill.files {
+                let declaration_unchanged = skill.editable
+                    && prior_declared
+                        .get(&(skill.path.clone(), file.path.clone()))
+                        .is_some_and(|digest| digest == &file.digest);
+                if current.get(&file.path) != Some(&file.digest) && !declaration_unchanged {
+                    self.write_file_inner(
+                        source_id,
+                        &skill.path,
+                        file.clone(),
+                        current.get(&file.path).map(String::as_str),
+                        true,
+                    )
+                    .await?;
+                }
+            }
+            for (path, digest) in &current {
+                if !skill.files.iter().any(|f| &f.path == path) && path != SKILL_FILE {
+                    let mut conn = self.conn().await?;
+                    let skill_id: i64 = skills::table
+                        .filter(skills::path.eq(&skill.path))
+                        .select(skills::id)
+                        .first(&mut conn)
+                        .await?;
+                    let owned: i64 = skill_file_sources::table
+                        .filter(skill_file_sources::skill_id.eq(skill_id))
+                        .filter(skill_file_sources::file_path.eq(path))
+                        .filter(skill_file_sources::source_id.eq(source_id))
+                        .count()
+                        .get_result(&mut conn)
+                        .await?;
+                    let other_owners: i64 = skill_file_sources::table
+                        .filter(skill_file_sources::skill_id.eq(skill_id))
+                        .filter(skill_file_sources::file_path.eq(path))
+                        .filter(skill_file_sources::source_id.ne(source_id))
+                        .count()
+                        .get_result(&mut conn)
+                        .await?;
+                    if owned == 0 || other_owners > 0 {
+                        continue;
+                    }
+                    self.delete_file_inner(source_id, &skill.path, path, Some(digest), true)
+                        .await?;
+                }
+            }
+        }
+
+        // Releasing a partial, non-editable source removes only files it declared. Releasing the
+        // source that owns SKILL.md deletes the whole skill below in the metadata transaction.
+        for (skill_id, path, editable) in &prior {
+            if paths.contains(path.as_str()) || *editable {
+                continue;
+            }
+            let owns_root = prior_declared.contains_key(&(path.clone(), SKILL_FILE.to_string()));
+            if owns_root {
+                continue;
+            }
+            let current = skills_core::SkillSource::read_own_files(self, path).await?;
+            let current: std::collections::BTreeMap<String, String> = current
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| (f.file.path, f.file.digest))
+                .collect();
+            for (owned_path, file_path) in prior_declared.keys() {
+                if owned_path != path || file_path == SKILL_FILE {
+                    continue;
+                }
+                let Some(digest) = current.get(file_path) else {
+                    continue;
+                };
+                let mut conn = self.conn().await?;
+                let other_owners: i64 = skill_file_sources::table
+                    .filter(skill_file_sources::skill_id.eq(*skill_id))
+                    .filter(skill_file_sources::file_path.eq(file_path))
+                    .filter(skill_file_sources::source_id.ne(source_id))
+                    .count()
+                    .get_result(&mut conn)
+                    .await?;
+                drop(conn);
+                if other_owners == 0 {
+                    self.delete_file_inner(source_id, path, file_path, Some(digest), true)
+                        .await?;
+                }
+            }
+        }
+
+        // Record the new ownership set. Keep ownership updates and the managed marker together.
+        let mut conn = self.conn().await?;
+        AsyncConnection::transaction::<_, diesel::result::Error, _>(&mut *conn, async |conn| {
+            for (skill_id, path, editable) in &prior {
+                if paths.contains(path.as_str()) {
+                    continue;
+                }
+                let owns_root =
+                    prior_declared.contains_key(&(path.clone(), SKILL_FILE.to_string()));
+                if *editable || !owns_root {
+                    diesel::delete(
+                        skill_file_sources::table
+                            .filter(skill_file_sources::source_id.eq(source_id))
+                            .filter(skill_file_sources::skill_id.eq(*skill_id)),
+                    )
+                    .execute(conn)
+                    .await?;
+                    diesel::delete(
+                        skill_source_skills::table
+                            .filter(skill_source_skills::source_id.eq(source_id))
+                            .filter(skill_source_skills::skill_id.eq(*skill_id)),
+                    )
+                    .execute(conn)
+                    .await?;
+                    let still_managed: bool = skill_source_skills::table
+                        .filter(skill_source_skills::skill_id.eq(*skill_id))
+                        .filter(skill_source_skills::source_id.ne(source_id))
+                        .filter(skill_source_skills::editable.eq(false))
+                        .count()
+                        .get_result::<i64>(conn)
+                        .await?
+                        > 0;
+                    diesel::update(skills::table.filter(skills::id.eq(*skill_id)))
+                        .set(skills::managed.eq(still_managed))
+                        .execute(conn)
+                        .await?;
+                } else {
+                    // A non-editable resource owns its whole skill. Removal deletes the skill and
+                    // nested skills; garbage collection later removes their unreferenced content.
+                    diesel::delete(
+                        skills::table.filter(
+                            skills::path
+                                .eq(path.as_str())
+                                .or(skills::path.like(crate::queries::descendant_pattern(path))),
+                        ),
+                    )
+                    .execute(conn)
+                    .await?;
+                }
+            }
+            for skill in &desired {
+                let skill_id: i64 = skills::table
+                    .filter(skills::path.eq(&skill.path))
+                    .select(skills::id)
+                    .first(conn)
+                    .await?;
+                diesel::insert_into(skill_source_skills::table)
+                    .values((
+                        skill_source_skills::skill_id.eq(skill_id),
+                        skill_source_skills::source_id.eq(source_id),
+                        skill_source_skills::editable.eq(skill.editable),
+                    ))
+                    .on_conflict((
+                        skill_source_skills::skill_id,
+                        skill_source_skills::source_id,
+                    ))
+                    .do_update()
+                    .set(skill_source_skills::editable.eq(skill.editable))
+                    .execute(conn)
+                    .await?;
+                for file in &skill.files {
+                    diesel::insert_into(skill_file_sources::table)
+                        .values((
+                            skill_file_sources::skill_id.eq(skill_id),
+                            skill_file_sources::file_path.eq(&file.path),
+                            skill_file_sources::source_id.eq(source_id),
+                            skill_file_sources::digest.eq(&file.digest),
+                        ))
+                        .on_conflict((
+                            skill_file_sources::skill_id,
+                            skill_file_sources::file_path,
+                            skill_file_sources::source_id,
+                        ))
+                        .do_update()
+                        .set(skill_file_sources::digest.eq(&file.digest))
+                        .execute(conn)
+                        .await?;
+                }
+                let desired_paths: Vec<String> =
+                    skill.files.iter().map(|f| f.path.clone()).collect();
+                diesel::delete(
+                    skill_file_sources::table
+                        .filter(skill_file_sources::skill_id.eq(skill_id))
+                        .filter(skill_file_sources::source_id.eq(source_id))
+                        .filter(diesel::dsl::not(
+                            skill_file_sources::file_path.eq_any(&desired_paths),
+                        )),
+                )
+                .execute(conn)
+                .await?;
+                let is_managed: bool = skill_source_skills::table
+                    .filter(skill_source_skills::skill_id.eq(skill_id))
+                    .filter(skill_source_skills::editable.eq(false))
+                    .count()
+                    .get_result::<i64>(conn)
+                    .await?
+                    > 0;
+                diesel::update(skills::table.filter(skills::id.eq(skill_id)))
+                    .set(skills::managed.eq(is_managed))
+                    .execute(conn)
+                    .await?;
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn list_sources(&self, prefix: &str) -> Result<Vec<String>, BoxError> {
+        let mut conn = self.conn().await?;
+        let escaped = prefix
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let sources = skill_source_skills::table
+            .filter(skill_source_skills::source_id.like(format!("{escaped}%")))
+            .select(skill_source_skills::source_id)
+            .distinct()
+            .order(skill_source_skills::source_id.asc())
+            .load(&mut conn)
+            .await?;
+        Ok(sources)
     }
 }
 

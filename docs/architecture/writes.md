@@ -19,7 +19,7 @@ subtree. Writes and deletes route to the owning skill.
 
 ## Writes
 
-Every change goes through `check_write` in `skills-core` first. It checks path segments and the
+Every API change goes through `check_write` in `skills-core` first. It checks path segments and the
 `SKILL.md` frontmatter (`name` must equal the directory that holds the file). The Postgres
 implementation checks the request against the stored state before it uploads anything: a write to a
 missing skill, a stale digest, or a create over the limits is refused with no content sent. It then
@@ -46,6 +46,13 @@ Garbage collection removes whatever that misses, once the objects are older than
 Each write records the caller as the actor: the creator on a new skill, and the last writer on the skill and
 on the file. The API passes the caller in from its key or token, and logs each change under the `audit`
 target. A deleted skill has no row left to record on, so only the log keeps who deleted it.
+
+Declarative sources use `SkillReconciler`, separate from ordinary API writes. Postgres records source
+ownership for each skill and file. A skill is managed while any owning source has `editable: false`; API
+file writes and deletes and skill deletes then fail with `409 conflict`. MCP remains read-only for all
+skills. Sources submit complete snapshots; conflicting content for a file already owned by another
+source is rejected. Removing a source deletes its non-editable skills. If its skill has `editable: true`,
+the source ownership is removed, the skill is retained, and API editing is enabled.
 
 Because an existing file always needs its digest, a concurrent change is never silently overwritten or
 deleted. Top-level skills are created and deleted through the API. Deleting a skill also deletes every

@@ -11,5 +11,5 @@ export const load: PageLoad = async ({ url }) => {
 	}
 	// The skill's frontmatter is shown beside every file, so it loads with the file.
 	const [data, summary] = await apiLoad(() => Promise.all([getFile(skill, file), getSkill(skill)]));
-	return { skill, file, data, frontmatter: summary.frontmatter };
+	return { skill, file, data, frontmatter: summary.frontmatter, managed: summary.managed };
 };

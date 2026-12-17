@@ -15,5 +15,6 @@
 		file={data.file}
 		loaded={data.data}
 		frontmatter={data.frontmatter}
+		managed={data.managed}
 	/>
 {/key}

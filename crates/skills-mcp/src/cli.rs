@@ -241,6 +241,12 @@ pub(crate) enum Command {
         #[arg(long, env = "SYNC_PRUNE")]
         prune: bool,
     },
+    /// Reconcile namespaced AgentSkill resources from the Kubernetes API.
+    Controller {
+        /// Seconds between complete resource snapshots.
+        #[arg(long, env = "SKILLS_CONTROLLER_INTERVAL_SECS", default_value_t = 30)]
+        interval_secs: u64,
+    },
     /// Serve MCP over HTTP at `/mcp`.
     Serve(HttpOptions),
     /// Serve the management HTTP API (with Swagger UI at /docs), MCP at `/mcp`, and the web UI at `/`.

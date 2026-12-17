@@ -69,9 +69,9 @@ and it uses the same volume or bucket as the API.
 
 Skills can live in ConfigMaps, so a GitOps tool applies them with the rest of the release. Set
 `skills.sync.enabled`, and the chart runs [`sync`](../reference/cli.md#sync) in a Job after install and upgrade.
-The ConfigMaps are the source of truth. Each skill they hold ends up with exactly their files, so a file added
-through the API or UI is deleted on the next sync, and a changed file is overwritten. With `skills.sync.prune`, skills
-under `skills.sync.prefix` that they no longer hold are deleted too.
+The ConfigMaps are the source of truth. Imported skills are marked managed, so API writes and deletes are
+refused; the next sync applies changes from the ConfigMaps. With `skills.sync.prune`, skills under
+`skills.sync.prefix` that they no longer hold are deleted too.
 
 Each ConfigMap key becomes a file. Keys can't contain `/`, so each item names the path of its file, relative to
 the prefix:
@@ -122,6 +122,44 @@ don't fit. Store those in the API instead.
 - With `content.backend=filesystem`, the Job mounts the content volume too. A `ReadWriteOnce` volume attaches to one
   node only. The Job prefers the node of an API pod, but it can't force it. If the Job waits in `ContainerCreating`,
   use S3 or a `ReadWriteMany` claim.
+
+## Skills from AgentSkill resources
+
+The chart installs the namespaced `AgentSkill` CRD (`agentskills.skills-mcp.io`). Each resource declares one skill
+and its files. Include `SKILL.md` to own the skill itself; a resource without it can contribute supporting files to
+an existing skill. Enable `skills.controller.enabled` to run the controller, which polls resources across namespaces
+and reconciles them into the shared store. The controller needs list permission for `agentskills` and access to the
+same database and content storage as the API.
+
+```yaml
+apiVersion: skills-mcp.io/v1alpha1
+kind: AgentSkill
+metadata:
+  name: billing-refunds
+  namespace: agents
+spec:
+  path: acme/billing/refunds
+  editable: false
+  files:
+    - path: SKILL.md
+      content: |
+        ---
+        name: refunds
+        description: Process billing refunds.
+        ---
+        Check the refund policy before approving.
+```
+
+Set `spec.editable: true` to allow edits through the management API when no other source marks the same skill
+non-editable. Those edits persist across controller polls while the corresponding file declarations in the CRD stay
+unchanged. If an editable resource is later deleted, its ownership is detached and the skill and its current files
+remain. With the default `false`, deleting a resource that owns `SKILL.md` deletes the whole skill; deleting a
+supporting-file contribution removes only its files. A source update is validated before reconciliation; two
+resources cannot declare different content for the same file. The controller polls every 30 seconds by default,
+configurable with `skills.controller.intervalSecs`.
+
+The same snapshot contract is available outside Kubernetes through the admin-only
+[`/api/v1/sources`](../skills/api.md#endpoints) API. The filesystem `sync` command uses that ownership model too.
 
 ## Routing and telemetry
 

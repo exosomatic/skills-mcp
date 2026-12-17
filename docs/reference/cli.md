@@ -17,6 +17,7 @@ skills-mcp [--database-url URL] <command>
 | `migrate` | yes | no | Apply pending schema migrations and print how many ran. |
 | `gc-content [--min-age-secs N]` | yes | yes | Delete stored content that no file references. |
 | `sync --dir DIR [--prefix PREFIX] [--prune]` | yes | yes | Make the store match a directory of skills, such as ConfigMaps. See [Skills from ConfigMaps](../deployment/kubernetes.md#skills-from-configmaps). |
+| `controller [--interval-secs N]` | yes | yes | Poll and reconcile Kubernetes `AgentSkill` resources. |
 | `api [--bind ADDR] [--allowed-host HOST] [--no-ui]` | yes | yes | Serve the [management API](../skills/api.md) and Swagger UI at `/docs`, [MCP](../skills/mcp.md) at `/mcp`, and the [web UI](../skills/ui.md) at `/`. |
 | `serve [--bind ADDR] [--allowed-host HOST]` | yes | yes | Serve [MCP](../skills/mcp.md) at `/mcp` only. |
 | `keys create --name NAME --scope read\|write\|admin ...` | yes | no | Create an API key and print it once. |
@@ -38,8 +39,9 @@ behind, and this command cleans them up. Run it on a schedule. The Helm chart ru
 
 Makes the skills in a directory match the store. Each directory with a `SKILL.md` is a skill, at its path under
 `--prefix`. A subdirectory with its own `SKILL.md` is a nested skill, as in the [skill format](../skills/skill-format.md).
-New skills are created and changed files are written. A skill's files that are not in the directory are deleted, so
-the directory defines each skill in full. Running it again with the same directory changes nothing.
+New skills are created and changed files are written. Files owned by this sync source that are no longer present are
+removed. Imported skills are marked managed, so ordinary API edits and deletes are refused. Running sync again with
+the same directory changes nothing.
 
 | Option | Default | Environment variable | Purpose |
 |--------|---------|----------------------|---------|
@@ -49,7 +51,14 @@ the directory defines each skill in full. Running it again with the same directo
 
 The whole directory is checked before the first write, so one invalid skill changes nothing. `--prune` refuses a
 directory with no skills, so an empty mount cannot empty the store. Pruning runs first, because deleting a skill
-also deletes the skills nested below it. Changes record `sync` as their writer.
+also deletes the skills nested below it. The source ID is stable for a given prefix and skill path.
+
+## `controller`
+
+Polls the namespaced `AgentSkill` custom resources (`skills-mcp.io/v1alpha1`) across the cluster. It needs the
+service account token and CA mounted by Kubernetes, plus the `agentskills` list permission. The Helm chart installs
+the CRD and can run the controller with `skills.controller.enabled=true`. See
+[Skills from AgentSkill resources](../deployment/kubernetes.md#skills-from-agentskill-resources).
 
 ## `api`
 

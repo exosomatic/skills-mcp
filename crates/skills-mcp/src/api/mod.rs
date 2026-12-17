@@ -12,6 +12,7 @@ mod observe;
 mod resource;
 pub mod session;
 mod skills;
+mod sources;
 mod ui;
 
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 use skills_auth::resource::ProtectedResource;
 use skills_auth::sessions::Sessions;
 use skills_core::auth::KeyAdmin;
-use skills_core::{Authenticator, Health, Scope, SkillSource, SkillWriter};
+use skills_core::{Authenticator, Health, Scope, SkillReconciler, SkillSource, SkillWriter};
 use utoipa::OpenApi as OpenApiDerive;
 use utoipa::openapi::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
@@ -42,6 +43,8 @@ pub struct AppState {
     pub skills: Arc<dyn SkillSource>,
     /// Creates, changes and deletes skills.
     pub writer: Arc<dyn SkillWriter>,
+    /// Applies declarative source snapshots. These routes require `admin`.
+    pub reconciler: Arc<dyn SkillReconciler>,
     /// Creates, lists and revokes API keys. Behind the `admin` scope.
     pub key_admin: Arc<dyn KeyAdmin>,
     /// Whether storage can be reached, for `/readyz`.
@@ -137,6 +140,13 @@ fn key_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(keys::revoke_key))
 }
 
+/// Declarative source operations are privileged and use the `admin` scope.
+fn source_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::<AppState>::new()
+        .routes(routes!(sources::list_sources))
+        .routes(routes!(sources::put_source, sources::delete_source))
+}
+
 /// Probe routes, for Kubernetes.
 fn health_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::<AppState>::new()
@@ -194,6 +204,10 @@ pub fn router(
             guard(&state, Some(Scope::Admin)),
             crate::auth::require,
         )))
+        .merge(source_routes().layer(middleware::from_fn_with_state(
+            guard(&state, Some(Scope::Admin)),
+            crate::auth::require,
+        )))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // Outermost, so every response is traced and measured, including 401s.
         .layer(middleware::from_fn(observe::observe))
@@ -215,6 +229,7 @@ pub fn router(
 /// including the probes.
 pub fn openapi_json() -> String {
     api_routes()
+        .merge(source_routes())
         .merge(public_api_routes())
         .merge(health_routes())
         .merge(key_routes())

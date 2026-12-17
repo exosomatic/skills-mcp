@@ -103,6 +103,7 @@ impl PgSkillStore {
                 files: files.remove(&row.path).unwrap_or_default(),
                 path: row.path,
                 frontmatter: row.frontmatter,
+                managed: row.managed,
             })
             .collect())
     }

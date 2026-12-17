@@ -4,6 +4,7 @@
 mod api;
 mod auth;
 mod cli;
+mod controller;
 mod setup;
 mod sync;
 mod telemetry;
@@ -75,6 +76,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .block_on(sync::apply(&store, &desired, prefix, prune))
                 .map_err(boxed)?;
             println!("{summary}");
+        }
+        Command::Controller { interval_secs } => {
+            let store = runtime.block_on(connect_store(&url, &cli.content, pool))?;
+            runtime.block_on(controller::run(
+                store,
+                std::time::Duration::from_secs(interval_secs),
+            ))?;
         }
         Command::Serve(opts) => {
             let store = runtime.block_on(connect_store(&url, &cli.content, pool))?;

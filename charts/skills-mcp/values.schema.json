@@ -139,6 +139,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "controller": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "intervalSecs": { "type": "integer", "minimum": 1 }
+          }
+        },
         "sync": {
           "type": "object",
           "additionalProperties": false,

@@ -9,6 +9,9 @@ readable as a `skill://` resource. See the [extension overview](https://modelcon
 for the wider context.
 
 A skill is a directory with a `SKILL.md` that tells an agent how to do something, plus any supporting files.
+Skills can be reconciled from filesystem snapshots or Kubernetes `AgentSkill` resources. Source-managed skills
+reject API writes by default; set `spec.editable: true` in an `AgentSkill` to allow edits and retain the skill if
+its resource is later removed.
 
 ## Quick start
 

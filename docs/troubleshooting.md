@@ -23,8 +23,9 @@ after each upgrade.
 `acme%2Fbilling%2Frefunds`. Without that, the path reads as a different route.
 
 **`409 conflict` on a write or delete**
-: The file changed after you read it. Read the file again for its current digest, merge your change, and
-send the request again with that digest in `If-Match`.
+: The file changed after you read it, or the skill is managed by a declarative source. For a digest conflict, read
+the file again, merge your change, and send its current digest in `If-Match`. For a managed skill, change its source
+or opt it into editing.
 
 **`503 storage_unavailable`**
 : The bucket is unreachable or failing, and the server retried first. Check the S3 settings and the bucket,

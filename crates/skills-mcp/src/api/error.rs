@@ -177,6 +177,7 @@ impl From<WriteError> for ApiError {
             WriteError::AlreadyExists(_) | WriteError::Conflict { .. } => {
                 ApiError::conflict(err.to_string())
             }
+            WriteError::Managed(_) => ApiError::conflict(err.to_string()),
             WriteError::Invalid(_) => ApiError::invalid(err.to_string()),
             WriteError::UploadInterrupted => ApiError::bad_request(err.to_string()),
             WriteError::Backend(e) => ApiError::from(e),
@@ -201,6 +202,12 @@ impl From<BoxError> for ApiError {
     fn from(err: BoxError) -> Self {
         if err.is::<Unavailable>() {
             return ApiError::storage_unavailable(err);
+        }
+        if err.is::<WriteError>() {
+            return match err.downcast::<WriteError>() {
+                Ok(write_error) => ApiError::from(*write_error),
+                Err(other) => ApiError::internal(other),
+            };
         }
         match err.downcast::<ContentMissing>() {
             Ok(missing) => ApiError::content_missing(&missing),

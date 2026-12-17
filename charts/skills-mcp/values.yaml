@@ -66,10 +66,13 @@ migrations:
   afterInstall: false
   backoffLimit: 3
 
-# Skills declared in ConfigMaps, applied by `skills-mcp sync` in a Job after install and upgrade. The
-# ConfigMaps are the source of truth. With `prune`, skills under `prefix` that they no longer hold are
-# deleted. See docs/deployment/kubernetes.md.
+# Skills declared in ConfigMaps or AgentSkill resources and reconciled into the shared store. See
+# docs/deployment/kubernetes.md.
 skills:
+  controller:
+    # Poll AgentSkill resources and reconcile them into the store. The CRD is installed with this chart.
+    enabled: false
+    intervalSecs: 30
   sync:
     enabled: false
     # Store path the skills live under, such as `acme`. Empty means the top of the store.

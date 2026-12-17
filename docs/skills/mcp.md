@@ -46,4 +46,6 @@ Tool failures come back as results with `isError: true`. An unknown tool name is
 
 ## Limits
 
-- MCP cannot create, edit or delete skills. Use the [management API](api.md).
+- MCP cannot create, edit or delete skills. Use the [management API](api.md) for ordinary editable skills.
+  Source-managed skills with `managed: true` are read-only through that API too; change them through their source or
+  set the source's `editable` option.

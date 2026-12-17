@@ -32,6 +32,9 @@ references/checklist.md         ->  references%2Fchecklist.md
 | `GET` | `/api/v1/skills/{path}/files/{file}` | Read one file, with its content. |
 | `PUT` | `/api/v1/skills/{path}/files/{file}` | Create or replace a file from a raw request body. Replacing needs `If-Match`. |
 | `DELETE` | `/api/v1/skills/{path}/files/{file}` | Delete a supporting file. Send its current digest in `If-Match`, which is required. |
+| `GET` | `/api/v1/sources?prefix=` | List declarative source IDs under a prefix. Needs `admin`. |
+| `PUT` | `/api/v1/sources/{source_id}` | Reconcile a complete source snapshot. Needs `admin`. |
+| `DELETE` | `/api/v1/sources/{source_id}` | Remove a source. Skills marked `editable` are retained. Needs `admin`. |
 | `GET` | `/api/v1/keys` | List API keys with their scopes and creator. Needs `admin`. Key values are never listed. |
 | `POST` | `/api/v1/keys` | Create a key from `{name, scopes}` and return it once. Needs `admin`. You can grant only scopes you hold. |
 | `DELETE` | `/api/v1/keys/{name}` | Revoke a key. Its sessions end with it. Needs `admin`. |
@@ -74,9 +77,40 @@ Read a file back with `GET`, which returns its content in JSON as text, or as ba
 ## Authentication
 
 Every request needs an API key sent as `Authorization: Bearer <key>`. A key holds the `read` scope, the
-`write` scope, the `admin` scope, or a mix: `GET` needs `read`, any other skill method needs `write`, and the
-key routes need `admin`. A missing or unknown key
+`write` scope, the `admin` scope, or a mix: `GET` needs `read`, skill writes need `write`, and key and
+declarative source routes need `admin`. A missing or unknown key
 returns `401` with a `WWW-Authenticate: Bearer` challenge. A key without the needed scope returns `403`.
+
+Declarative source snapshots are a privileged integration interface for filesystem and Kubernetes
+adapters. Each snapshot contains `skills`, with `path`, `files`, and optional `editable` (default
+`false`). `editable: true` allows ordinary API writes when no other source locks the skill; those edits persist while
+the corresponding file declarations stay unchanged. If that source is removed, its skill and current files remain in
+the store and become unmanaged. A contribution without `SKILL.md` can update an existing skill; removing it deletes
+only its unshared files. See
+[Kubernetes](../deployment/kubernetes.md#skills-from-agentskill-resources).
+
+Skill responses include `managed`. When true, normal API edits and deletes return `409 conflict`; submit
+an updated source snapshot to change the skill. MCP exposes only read operations regardless of this flag.
+
+For example, a source can submit a complete skill snapshot with:
+
+```json
+{
+  "skills": [{
+    "path": "acme/refunds",
+    "editable": true,
+    "files": [{
+      "path": "SKILL.md",
+      "content": "---\nname: refunds\ndescription: Process refunds.\n---\n",
+      "encoding": "utf8"
+    }]
+  }]
+}
+```
+
+Send this to `PUT /api/v1/sources/{source_id}`. The source ID must be stable across updates; sending an empty
+`skills` array to `PUT`, or deleting the source, releases its ownership. A skill whose `editable` value was true is
+retained with its current content.
 
 A token can be an API key (`sk_…`) or, when an identity provider is configured, a JWT access token from it.
 See [Configuration](../reference/configuration.md#authentication) for the `AUTH_OIDC_*` settings.
@@ -106,7 +140,7 @@ Errors return a JSON body with a machine-readable code and a message:
 |--------|------|---------|
 | 400 | `bad_request` | Malformed path, query or body, a file upload the client ended before it finished, or a delete without `If-Match`. |
 | 404 | `not_found` | Unknown skill or file. |
-| 409 | `conflict` | The skill already exists, or the file changed. Writing or deleting an existing file sends its current digest in `If-Match`. |
+| 409 | `conflict` | The skill already exists, the file changed or is declared with different content by another source, or the skill is source-managed. Writing or deleting an existing file sends its current digest in `If-Match`. |
 | 422 | `invalid` | The write would make the skill invalid, for example a `name` that doesn't match the path, a `SKILL.md` delete, or a file over 16 MiB. |
 | 500 | `internal` | Unexpected server error. The details are logged, not returned. |
 | 500 | `content_missing` | The metadata lists a file whose content is not in storage. The message names the file and digest. Retrying won't help; delete and rewrite the file. |

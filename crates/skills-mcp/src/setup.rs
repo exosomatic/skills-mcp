@@ -111,6 +111,7 @@ pub(crate) fn http_state(
     let state = api::AppState {
         skills: Arc::new(store.clone()),
         writer: Arc::new(store.clone()),
+        reconciler: Arc::new(store.clone()),
         key_admin: Arc::new(store.clone()),
         health: Arc::new(store.clone()),
         keys,

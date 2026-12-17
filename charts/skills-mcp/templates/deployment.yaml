@@ -15,6 +15,7 @@ spec:
   selector:
     matchLabels:
       {{- include "skills-mcp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
   template:
     metadata:
       {{- with .Values.podAnnotations }}
@@ -23,6 +24,7 @@ spec:
       {{- end }}
       labels:
         {{- include "skills-mcp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

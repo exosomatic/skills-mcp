@@ -82,6 +82,17 @@ pub struct SkillSummary {
     pub path: String,
     pub frontmatter: Value,
     pub files: Vec<FileEntry>,
+    /// Whether this skill is owned by a declarative source and cannot be changed through the API.
+    pub managed: bool,
+}
+
+/// A complete skill supplied by one declarative source snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclarativeSkill {
+    pub path: String,
+    pub files: Vec<SkillFile>,
+    /// Editable skills are retained and detached when their source is removed.
+    pub editable: bool,
 }
 
 /// A single file resolved from a `skill://` URI.
@@ -138,6 +149,8 @@ pub enum WriteError {
     UnknownFile(String),
     #[error("skill already exists: {0}")]
     AlreadyExists(String),
+    #[error("skill is managed by a declarative source: {0}")]
+    Managed(String),
     #[error("conflict: expected digest {expected}, but the file is now {actual}")]
     Conflict { expected: String, actual: String },
     #[error("{0}")]
@@ -202,6 +215,22 @@ pub trait SkillWriter: Send + Sync {
         body: &mut (dyn AsyncRead + Send + Unpin),
         expected_digest: Option<&str>,
     ) -> Result<StoredFile, WriteError>;
+}
+
+/// Applies complete snapshots from declarative sources such as a filesystem or Kubernetes CRD.
+/// A source ID must remain stable across updates. An empty snapshot removes that source's
+/// ownership; editable skills are retained and become ordinary, API-editable skills.
+#[async_trait]
+pub trait SkillReconciler: Send + Sync {
+    async fn reconcile_source(
+        &self,
+        source_id: &str,
+        skills: Vec<DeclarativeSkill>,
+    ) -> Result<(), BoxError>;
+
+    /// Lists stable IDs for a source namespace, used by adapters to find objects removed while
+    /// they were offline.
+    async fn list_sources(&self, prefix: &str) -> Result<Vec<String>, BoxError>;
 }
 
 /// What a streamed write stored.

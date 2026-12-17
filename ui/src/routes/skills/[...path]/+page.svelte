@@ -153,13 +153,15 @@
 	<div>
 		<h1>{skill.name}</h1>
 		<p class="lead mono small">{skill.path}</p>
+		{#if skill.managed}<span class="badge">Managed by source</span>{/if}
 	</div>
 	<div class="actions">
-		<button onclick={() => goto(`/new?parent=${encodeURIComponent(skill.path)}`)} disabled={busy}
-			>New nested skill</button
+		<button
+			onclick={() => goto(`/new?parent=${encodeURIComponent(skill.path)}`)}
+			disabled={busy || skill.managed}>New nested skill</button
 		>
 		<button onclick={download} disabled={busy}>Download .zip</button>
-		<button class="danger" onclick={remove} disabled={busy}>Delete skill</button>
+		<button class="danger" onclick={remove} disabled={busy || skill.managed}>Delete skill</button>
 	</div>
 </header>
 
@@ -176,7 +178,10 @@
 			onCancel={() => (editingFrontmatter = false)}
 		/>
 	{:else}
-		<Frontmatter fields={skill.frontmatter} onEdit={() => (editingFrontmatter = true)} />
+		<Frontmatter
+			fields={skill.frontmatter}
+			onEdit={skill.managed ? undefined : () => (editingFrontmatter = true)}
+		/>
 	{/if}
 
 	<div class="split">
@@ -191,42 +196,53 @@
 			{:else}
 				<FileTree files={skill.files} linkFor={fileLink} />
 			{/if}
-			<footer>
-				<form class="row" onsubmit={addFile}>
-					<input
-						class="grow"
-						bind:value={newFile}
-						placeholder="New empty file, e.g. references/checklist.md"
-						required
-					/>
-					<button type="submit" disabled={busy}>Create file</button>
-				</form>
-			</footer>
+			{#if !skill.managed}
+				<footer>
+					<form class="row" onsubmit={addFile}>
+						<input
+							class="grow"
+							bind:value={newFile}
+							placeholder="New empty file, e.g. references/checklist.md"
+							required
+						/>
+						<button type="submit" disabled={busy}>Create file</button>
+					</form>
+				</footer>
+			{/if}
 		</section>
 
-		<section class="panel">
-			<header>
-				<h2>Upload</h2>
-			</header>
-			<div class="body stack-sm">
-				<input bind:value={folder} placeholder="Folder (optional), e.g. scripts" disabled={busy} />
-				<label
-					class="dropzone"
-					class:over={dragging}
-					ondragover={(e) => {
-						e.preventDefault();
-						dragging = true;
-					}}
-					ondragleave={() => (dragging = false)}
-					ondrop={onDrop}
-				>
-					<input type="file" multiple bind:this={fileInput} onchange={onPick} disabled={busy} />
-					<strong>{busy ? 'Uploading…' : 'Choose files or drop them here'}</strong>
-					<span class="small">Any type, up to 16 MiB each. Same path replaces the file.</span>
-				</label>
-			</div>
-		</section>
+		{#if !skill.managed}
+			<section class="panel">
+				<header>
+					<h2>Upload</h2>
+				</header>
+				<div class="body stack-sm">
+					<input
+						bind:value={folder}
+						placeholder="Folder (optional), e.g. scripts"
+						disabled={busy}
+					/>
+					<label
+						class="dropzone"
+						class:over={dragging}
+						ondragover={(e) => {
+							e.preventDefault();
+							dragging = true;
+						}}
+						ondragleave={() => (dragging = false)}
+						ondrop={onDrop}
+					>
+						<input type="file" multiple bind:this={fileInput} onchange={onPick} disabled={busy} />
+						<strong>{busy ? 'Uploading…' : 'Choose files or drop them here'}</strong>
+						<span class="small">Any type, up to 16 MiB each. Same path replaces the file.</span>
+					</label>
+				</div>
+			</section>
+		{/if}
 	</div>
+	{#if skill.managed}<p class="muted small">
+			This skill is managed by a declarative source. Update its source to change these files.
+		</p>{/if}
 </div>
 
 <style>
