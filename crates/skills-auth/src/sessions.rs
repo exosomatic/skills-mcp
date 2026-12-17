@@ -231,6 +231,7 @@ impl Sessions {
             .append_pair("state", &state)
             .append_pair("code_challenge", &pkce_challenge(&verifier))
             .append_pair("code_challenge_method", "S256")
+            .append_pair("resource", &browser.audience)
             .append_pair("audience", &browser.audience);
         let cookie = self.login_state_cookie(&state_hash, LOGIN_TTL_SECS);
         Ok((url.to_string(), cookie))
