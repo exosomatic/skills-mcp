@@ -27,11 +27,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          head="${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}"
-          prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$head" --state open --json number,headRefOid)"
+          prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,headRefOid,headRepositoryOwner)"
+          prs="$(jq -c --arg branch "$GITHUB_REF_NAME" --arg owner "$GITHUB_REPOSITORY_OWNER" \
+            '[.[] | select(.headRefName == $branch and .headRepositoryOwner.login == $owner)]' <<< "$prs")"
           count="$(jq 'length' <<< "$prs")"
           if [[ "$count" != 1 ]]; then
-            echo "Expected exactly one open PR for $head; found $count. Select the PR branch and retry." >&2
+            echo "Expected exactly one open PR for $GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME; found $count. Select the PR branch and retry." >&2
             exit 1
           fi
           pr_sha="$(jq -r '.[0].headRefOid' <<< "$prs")"
