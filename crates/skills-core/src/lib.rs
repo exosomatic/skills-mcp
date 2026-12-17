@@ -109,6 +109,14 @@ pub trait SkillSource: Send + Sync {
         limit: usize,
     ) -> Result<Vec<SkillSummary>, BoxError>;
 
+    /// Searches skill paths, names, and descriptions, ordered by path for stable pagination.
+    async fn search_skills(
+        &self,
+        query: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SkillSummary>, BoxError>;
+
     /// Looks up one skill by its path.
     async fn get_skill(&self, skill_path: &str) -> Result<Option<SkillSummary>, BoxError>;
 

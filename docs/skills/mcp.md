@@ -40,6 +40,7 @@ Agents read skills through two tools. Changes go through the [management API](ap
 | Tool | Arguments | Result |
 |------|-----------|--------|
 | `list_skills` | `cursor`, `limit` (1–100, default 50; larger values are clamped to 100) | Skills with descriptions and file paths. |
+| `search_skills` | `query`, `cursor`, `limit` (1–100, default 50; larger values are clamped to 100) | Skills matching terms in their path, name, or description, with descriptions and file paths. |
 | `read_skill_file` | `skill`, `file` (default `SKILL.md`) | File content as text or base64, plus its `digest`. |
 
 Tool failures come back as results with `isError: true`. An unknown tool name is a JSON-RPC error.

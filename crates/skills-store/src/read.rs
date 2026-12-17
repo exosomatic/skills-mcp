@@ -2,7 +2,43 @@
 
 use super::*;
 
+#[derive(diesel::QueryableByName)]
+struct SearchPath {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    path: String,
+}
+
 impl PgSkillStore {
+    async fn search_skills_inner(
+        &self,
+        query: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SkillSummary>, BoxError> {
+        use diesel::sql_types::{Nullable, Text};
+        let mut conn = self.conn().await.map_err(to_box)?;
+        let paths: Vec<SearchPath> = diesel::sql_query(
+            "SELECT path FROM skills WHERE search_document @@ plainto_tsquery('simple', $1) \
+             AND ($2 IS NULL OR path > $2) ORDER BY path LIMIT $3",
+        )
+        .bind::<Text, _>(query)
+        .bind::<Nullable<Text>, _>(after)
+        .bind::<diesel::sql_types::Int8, _>(limit as i64)
+        .load(&mut conn)
+        .await
+        .map_err(to_box)?;
+        let paths: Vec<String> = paths.into_iter().map(|row| row.path).collect();
+        let rows: Vec<SkillRow> = skills::table
+            .filter(skills::path.eq_any(&paths))
+            .select(SkillRow::as_select())
+            .load(&mut conn)
+            .await
+            .map_err(to_box)?;
+        let mut summaries = Self::summarize(&mut conn, rows).await.map_err(to_box)?;
+        summaries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(summaries)
+    }
+
     /// The recorded creator and last writer of the skill at `skill_path`, or `None` if it does not
     /// exist.
     pub async fn skill_writers(
@@ -198,6 +234,18 @@ impl PgSkillStore {
 
 #[async_trait]
 impl SkillSource for PgSkillStore {
+    async fn search_skills(
+        &self,
+        query: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SkillSummary>, BoxError> {
+        let started = Instant::now();
+        let result = self.search_skills_inner(query, after, limit).await;
+        metrics::store_operation("search_skills", started, result.is_ok());
+        result
+    }
+
     async fn list_skills(
         &self,
         after: Option<&str>,
