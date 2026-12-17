@@ -84,6 +84,13 @@ pub struct SkillSummary {
     pub files: Vec<FileEntry>,
 }
 
+/// One page of matching skills, ordered by relevance, with a cursor for the next page.
+#[derive(Debug, Clone)]
+pub struct SkillSearchPage {
+    pub skills: Vec<SkillSummary>,
+    pub next_cursor: Option<String>,
+}
+
 /// A single file resolved from a `skill://` URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileContent {
@@ -108,6 +115,14 @@ pub trait SkillSource: Send + Sync {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SkillSummary>, BoxError>;
+
+    /// Searches skill paths, names, and descriptions, ordered by relevance.
+    async fn search_skills(
+        &self,
+        query: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SkillSearchPage, BoxError>;
 
     /// Looks up one skill by its path.
     async fn get_skill(&self, skill_path: &str) -> Result<Option<SkillSummary>, BoxError>;

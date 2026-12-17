@@ -31,6 +31,12 @@ fn files(path: &str, extra: &[(&str, &str)]) -> Vec<SkillFile> {
     out
 }
 
+fn files_with_description(path: &str, description: &str) -> Vec<SkillFile> {
+    let name = path.rsplit('/').next().unwrap();
+    let md = format!("---\nname: {name}\ndescription: {description}\n---\n");
+    vec![SkillFile::new("SKILL.md".into(), md.into_bytes())]
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Postgres; run with `just test-integration`"]
 async fn nested_skill_wins_over_parent_prefix() {
@@ -98,6 +104,44 @@ async fn list_pages_by_path_and_get_returns_manifest() {
         .expect("exists");
     let names: Vec<&str> = got.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(names, vec!["SKILL.md", "notes.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Postgres; run with `just test-integration`"]
+async fn search_orders_by_relevance_and_pages_with_an_opaque_cursor() {
+    let store = store().await;
+    let base = format!("it-search-{}", std::process::id());
+    let _cleanup = Cleanup::new(&store, &base);
+    let high = format!("{base}/high");
+    let low = format!("{base}/low");
+    store
+        .create_skill("test", &low, files_with_description(&low, "alpha beta"))
+        .await
+        .unwrap();
+    store
+        .create_skill(
+            "test",
+            &high,
+            files_with_description(&high, "alpha beta alpha beta alpha beta"),
+        )
+        .await
+        .unwrap();
+
+    let first = store.search_skills("alpha beta", None, 1).await.unwrap();
+    assert_eq!(first.skills[0].path, high);
+    let cursor = first.next_cursor.expect("second result has a next page");
+    let second = store
+        .search_skills("alpha beta", Some(&cursor), 1)
+        .await
+        .unwrap();
+    assert_eq!(second.skills[0].path, low);
+    assert!(second.next_cursor.is_none());
+    assert!(
+        store
+            .search_skills("other query", Some(&cursor), 1)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

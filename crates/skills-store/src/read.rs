@@ -2,7 +2,105 @@
 
 use super::*;
 
+#[derive(diesel::QueryableByName)]
+struct SearchPath {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    path: String,
+    #[diesel(sql_type = diesel::sql_types::Float)]
+    rank: f32,
+}
+
+fn query_fingerprint(query: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(query.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn decode_search_cursor<'a>(cursor: &'a str, query: &str) -> Result<(f32, &'a str), BoxError> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid search cursor");
+    let mut parts = cursor.splitn(3, ':');
+    let rank = parts.next().ok_or_else(invalid)?;
+    let fingerprint = parts.next().ok_or_else(invalid)?;
+    let path = parts.next().ok_or_else(invalid)?;
+    let bits = u32::from_str_radix(rank, 16).map_err(|_| invalid())?;
+    let rank = f32::from_bits(bits);
+    if !rank.is_finite() || rank < 0.0 || path.is_empty() || fingerprint != query_fingerprint(query)
+    {
+        return Err(Box::new(invalid()));
+    }
+    Ok((rank, path))
+}
+
+fn encode_search_cursor(rank: f32, path: &str, query: &str) -> String {
+    format!("{:08x}:{}:{path}", rank.to_bits(), query_fingerprint(query))
+}
+
 impl PgSkillStore {
+    async fn search_skills_inner(
+        &self,
+        query: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<skills_core::SkillSearchPage, BoxError> {
+        use diesel::sql_types::{Float, Nullable, Text};
+        if limit == 0 {
+            return Ok(skills_core::SkillSearchPage {
+                skills: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let mut conn = self.conn().await.map_err(to_box)?;
+        let decoded = after
+            .map(|cursor| decode_search_cursor(cursor, query))
+            .transpose()?;
+        let (after_rank, after_path) = decoded
+            .as_ref()
+            .map(|(rank, path)| (Some(*rank), Some(*path)))
+            .unwrap_or((None, None));
+        let mut matches: Vec<SearchPath> = diesel::sql_query(
+            "WITH query AS (SELECT plainto_tsquery('simple', $1) AS terms), \
+             matches AS (SELECT path, ts_rank(search_document, query.terms) AS rank \
+                         FROM skills CROSS JOIN query \
+                         WHERE search_document @@ query.terms) \
+             SELECT path, rank FROM matches \
+             WHERE ($2 IS NULL OR rank < $2 OR (rank = $2 AND path > $3)) \
+             ORDER BY rank DESC, path ASC LIMIT $4",
+        )
+        .bind::<Text, _>(query)
+        .bind::<Nullable<Float>, _>(after_rank)
+        .bind::<Nullable<Text>, _>(after_path)
+        .bind::<diesel::sql_types::Int8, _>((limit + 1) as i64)
+        .load(&mut conn)
+        .await
+        .map_err(to_box)?;
+        let has_more = matches.len() > limit;
+        matches.truncate(limit);
+        let paths: Vec<String> = matches.iter().map(|row| row.path.clone()).collect();
+        let rows: Vec<SkillRow> = skills::table
+            .filter(skills::path.eq_any(&paths))
+            .select(SkillRow::as_select())
+            .load(&mut conn)
+            .await
+            .map_err(to_box)?;
+        let mut summaries = Self::summarize(&mut conn, rows).await.map_err(to_box)?;
+        summaries.sort_by_key(|summary| {
+            paths
+                .iter()
+                .position(|path| path == &summary.path)
+                .unwrap_or(usize::MAX)
+        });
+        let next_cursor = has_more.then(|| {
+            let last = matches.last().expect("a non-empty page has a last match");
+            encode_search_cursor(last.rank, &last.path, query)
+        });
+        Ok(skills_core::SkillSearchPage {
+            skills: summaries,
+            next_cursor,
+        })
+    }
+
     /// The recorded creator and last writer of the skill at `skill_path`, or `None` if it does not
     /// exist.
     pub async fn skill_writers(
@@ -198,6 +296,18 @@ impl PgSkillStore {
 
 #[async_trait]
 impl SkillSource for PgSkillStore {
+    async fn search_skills(
+        &self,
+        query: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<skills_core::SkillSearchPage, BoxError> {
+        let started = Instant::now();
+        let result = self.search_skills_inner(query, after, limit).await;
+        metrics::store_operation("search_skills", started, result.is_ok());
+        result
+    }
+
     async fn list_skills(
         &self,
         after: Option<&str>,
@@ -234,5 +344,26 @@ impl SkillSource for PgSkillStore {
         skill_path: &str,
     ) -> Result<Option<skills_core::Writers>, BoxError> {
         PgSkillStore::skill_writers(self, skill_path).await
+    }
+}
+
+#[cfg(test)]
+mod search_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn search_cursor_round_trips_rank_and_path_for_its_query() {
+        let cursor = encode_search_cursor(0.375, "acme/tools:git", "git workflow");
+        let (rank, path) = decode_search_cursor(&cursor, "git workflow").unwrap();
+        assert_eq!(rank, 0.375);
+        assert_eq!(path, "acme/tools:git");
+        assert!(decode_search_cursor(&cursor, "other query").is_err());
+    }
+
+    #[test]
+    fn search_cursor_rejects_invalid_ranks_and_shapes() {
+        assert!(decode_search_cursor("not-a-cursor", "query").is_err());
+        let nan = encode_search_cursor(f32::NAN, "skill", "query");
+        assert!(decode_search_cursor(&nan, "query").is_err());
     }
 }

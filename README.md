@@ -6,7 +6,8 @@ skills-mcp stores [agent skills](docs/skills/skill-format.md) in Postgres and th
 It implements the MCP **Skills Extension, [SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)**
 (extension ID `io.modelcontextprotocol/skills`): the `skills/list` and `skills/get` methods, with each skill file
 readable as a `skill://` resource. See the [extension overview](https://modelcontextprotocol.io/extensions/skills/overview)
-for the wider context.
+for the wider context. Skills can also be searched by path, name, and description through the REST API and
+the `search_skills` MCP tool.
 
 A skill is a directory with a `SKILL.md` that tells an agent how to do something, plus any supporting files.
 

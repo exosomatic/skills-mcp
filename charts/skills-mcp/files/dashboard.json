@@ -145,8 +145,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (rate(skills_mcp_tool_calls{job=~\".*/skills-mcp\"}[5m]))",
-          "legendFormat": "{{outcome}}"
+          "expr": "sum by (mcp_tool_name, outcome) (rate(skills_mcp_tool_calls{job=~\".*/skills-mcp\"}[5m]))",
+          "legendFormat": "{{mcp_tool_name}} / {{outcome}}"
         }
       ]
     },
@@ -394,7 +394,7 @@
     },
     {
       "id": 12,
-      "title": "Authenticated requests by identity",
+      "title": "MCP resource accesses by operation",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -403,6 +403,70 @@
       "gridPos": {
         "x": 12,
         "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (mcp_operation) (rate(skills_mcp_resource_accesses{job=~\".*/skills-mcp\"}[5m]))",
+          "legendFormat": "{{mcp_operation}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "MCP tool p95 duration by tool",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, mcp_tool_name) (rate(skills_mcp_tool_duration_bucket{job=~\".*/skills-mcp\"}[5m])))",
+          "legendFormat": "{{mcp_tool_name}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Authenticated requests by identity",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
         "w": 12,
         "h": 8
       },

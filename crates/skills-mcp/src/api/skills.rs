@@ -17,14 +17,15 @@ use tokio_util::io::StreamReader;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::dto::{
-    CreateSkillRequest, Encoding, FileDto, FileInput, FileMetaDto, ListQuery, SkillDto,
-    SkillPageDto,
+    CreateSkillRequest, Encoding, FileDto, FileInput, FileMetaDto, ListQuery, SearchQuery,
+    SkillDto, SkillPageDto,
 };
 use super::{ApiError, ApiJson, ApiQuery, AppState};
 use crate::auth::Caller;
 
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 100;
+const MAX_SEARCH_QUERY: usize = 256;
 
 fn check_path(value: &str) -> Result<(), ApiError> {
     validate_segments(value).map_err(|e| ApiError::bad_request(e.to_string()))
@@ -77,6 +78,43 @@ pub async fn list_skills(
     Ok(Json(SkillPageDto {
         skills: summaries.iter().map(SkillDto::from).collect(),
         next_cursor,
+    }))
+}
+
+/// Searches skill paths, names, and descriptions.
+#[utoipa::path(
+    get,
+    path = "/api/v1/search/skills",
+    tag = "skills",
+    params(SearchQuery),
+    responses(
+        (status = 200, description = "A page of matching skills", body = SkillPageDto),
+        (status = 400, description = "Invalid query", body = super::dto::ErrorBody),
+    ),
+)]
+pub async fn search_skills(
+    State(state): State<AppState>,
+    ApiQuery(query): ApiQuery<SearchQuery>,
+) -> Result<Json<SkillPageDto>, ApiError> {
+    let q = query.q.trim();
+    if q.is_empty() || q.len() > MAX_SEARCH_QUERY {
+        return Err(ApiError::bad_request(format!(
+            "q must be between 1 and {MAX_SEARCH_QUERY} characters"
+        )));
+    }
+    let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+    if !(1..=MAX_PAGE).contains(&limit) {
+        return Err(ApiError::bad_request(format!(
+            "limit must be between 1 and {MAX_PAGE}"
+        )));
+    }
+    let page = state
+        .skills
+        .search_skills(q, query.cursor.as_deref(), limit)
+        .await?;
+    Ok(Json(SkillPageDto {
+        skills: page.skills.iter().map(SkillDto::from).collect(),
+        next_cursor: page.next_cursor,
     }))
 }
 

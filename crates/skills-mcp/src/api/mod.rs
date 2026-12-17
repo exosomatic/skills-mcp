@@ -112,6 +112,7 @@ impl utoipa::Modify for SecurityAddon {
 fn api_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::<AppState>::with_openapi(ApiDoc::openapi())
         .routes(routes!(skills::list_skills, skills::create_skill))
+        .routes(routes!(skills::search_skills))
         .routes(routes!(skills::get_skill, skills::delete_skill))
         .routes(routes!(skills::download_skill))
         .routes(routes!(
