@@ -47,6 +47,35 @@ static TOOL_DURATION: LazyLock<Histogram<f64>> = LazyLock::new(|| {
         .build()
 });
 
+/// Successful reads and metadata accesses, by MCP operation and resource path.
+static RESOURCE_ACCESSES: LazyLock<Counter<u64>> = LazyLock::new(|| {
+    global::meter("skills-mcp")
+        .u64_counter("skills.mcp.resource.accesses")
+        .with_description("Successful MCP accesses to skills and their files.")
+        .build()
+});
+
+fn record_skill_access(operation: &'static str, skill: &str) {
+    RESOURCE_ACCESSES.add(
+        1,
+        &[
+            KeyValue::new("mcp.operation", operation),
+            KeyValue::new("skill.path", skill.to_owned()),
+            KeyValue::new("outcome", "ok"),
+        ],
+    );
+}
+
+fn record_file_access(operation: &'static str, skill: &str, file: &str) {
+    let attributes = [
+        KeyValue::new("mcp.operation", operation),
+        KeyValue::new("skill.path", skill.to_owned()),
+        KeyValue::new("file.path", file.to_owned()),
+        KeyValue::new("outcome", "ok"),
+    ];
+    RESOURCE_ACCESSES.add(1, &attributes);
+}
+
 /// Runs one tool call inside its own span and records its metrics.
 async fn observed<F>(tool: &'static str, call: F) -> Result<CallToolResult, ErrorData>
 where
@@ -144,6 +173,9 @@ impl SkillsServer {
                 Ok(summaries) => summaries,
                 Err(e) => return Ok(failure(internal_message(e))),
             };
+            for summary in &summaries {
+                record_skill_access("list_skills", &summary.path);
+            }
 
             let text = if summaries.is_empty() {
                 "No skills found.".to_string()
@@ -202,6 +234,7 @@ impl SkillsServer {
                 size,
                 content,
             } = found.file;
+            record_file_access("read_skill_file", &found.skill_path, &path);
             let (text, encoding) = match String::from_utf8(content) {
                 Ok(text) => (text, "utf8"),
                 Err(e) => (encode_base64(&e.into_bytes()), "base64"),
@@ -248,6 +281,9 @@ impl ServerHandler for SkillsServer {
             .list_skills(cursor.as_deref(), PAGE_SIZE)
             .await
             .map_err(internal)?;
+        for summary in &summaries {
+            record_skill_access("skills/list", &summary.path);
+        }
 
         let next_cursor = (summaries.len() == PAGE_SIZE)
             .then(|| summaries.last().map(|s| s.path.clone()))
@@ -274,6 +310,7 @@ impl ServerHandler for SkillsServer {
             .await
             .map_err(internal)?
             .ok_or_else(|| invalid(format!("unknown skill: {}", request.uri)))?;
+        record_skill_access("skills/get", &summary.path);
         Ok(GetSkillResult::new(skill_entry(&summary))
             .with_ttl_ms(LISTING_TTL_MS)
             .with_cache_scope(CacheScope::Public))
@@ -296,6 +333,8 @@ impl ServerHandler for SkillsServer {
             .await
             .map_err(internal)?
             .ok_or_else(|| invalid(format!("resource not found: {uri}")))?;
+
+        record_file_access("resources/read", &found.skill_path, &found.file.path);
 
         let mime_type = found.file.mime_type.clone();
         let contents = match String::from_utf8(found.file.content) {
