@@ -1,7 +1,10 @@
 //! Request authentication for the API and `/mcp`: which caller a request belongs to, and whether it
 //! holds the scope the route needs.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use opentelemetry::metrics::Counter;
+use opentelemetry::{KeyValue, global};
 
 use axum::Json;
 use axum::extract::{Request, State};
@@ -14,6 +17,14 @@ use skills_core::{AuthError, Authenticator, Principal, Scope};
 
 use crate::api::ApiError;
 use crate::api::dto::{ErrorBody, ErrorDetail};
+
+/// Authenticated requests by stable principal name (API key name or OIDC subject).
+static IDENTITY_REQUESTS: LazyLock<Counter<u64>> = LazyLock::new(|| {
+    global::meter("skills-mcp")
+        .u64_counter("skills.identity.requests")
+        .with_description("Authenticated API and MCP requests by identity.")
+        .build()
+});
 
 /// The authenticated caller's name, recorded as the actor on each write. The middleware sets the
 /// principal, so a route behind it always has one.
@@ -141,6 +152,13 @@ pub async fn require(State(guard): State<Guard>, mut req: Request, next: Next) -
             None,
         );
     }
+    IDENTITY_REQUESTS.add(
+        1,
+        &[KeyValue::new(
+            "skills.identity.name",
+            principal.name.clone(),
+        )],
+    );
     req.extensions_mut().insert(principal);
     next.run(req).await
 }

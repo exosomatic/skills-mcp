@@ -33,6 +33,7 @@ calls get `store.*` child spans, and object storage calls get `blob.*` spans wit
 | Name | Type | Labels |
 |------|------|--------|
 | `http.server.request.duration` | histogram, seconds | `http.request.method`, `http.route`, `http.response.status_code` |
+| `skills.identity.requests` | counter | `skills.identity.name` (API key name or OIDC subject) |
 | `skills.mcp.tool.calls` | counter | `mcp.tool.name`, `outcome` (`ok`, `tool_error`, `protocol_error`) |
 | `skills.mcp.tool.duration` | histogram, seconds | `mcp.tool.name`, `outcome` |
 | `skills.mcp.resource.accesses` | counter | `mcp.operation`, `skill.path`, `file.path` when reading a file, `outcome` (`ok`) |
@@ -46,6 +47,8 @@ calls get `store.*` child spans, and object storage calls get `blob.*` spans wit
 | `skills.content.gc.deleted` | counter | none. Objects removed by `gc-content` |
 
 The pool gauges describe the process's database pool. Each process has one pool.
+
+Identity activity counts authenticated, authorized HTTP requests, including MCP requests; rejected and unauthenticated requests are excluded. The identity label is the stable principal name (an API key name or OIDC subject), never a credential. Its number of metric series grows with the number of active identities.
 
 Resource access metrics cover successful MCP skill listings, skill lookups, and file reads. A listing records
 one access for each skill returned on that page. File reads record the skill and file paths. These path

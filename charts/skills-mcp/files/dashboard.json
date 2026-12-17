@@ -2,7 +2,7 @@
   "title": "skills-mcp",
   "uid": "skills-mcp",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -49,7 +49,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count[5m]))",
+          "expr": "sum by (http_route) (rate(http_server_request_duration_count{job=~\".*/skills-mcp\"}[5m]))",
           "legendFormat": "{{http_route}}"
         }
       ]
@@ -81,7 +81,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, http_route) (rate(http_server_request_duration_bucket{job=~\".*/skills-mcp\"}[5m])))",
           "legendFormat": "{{http_route}}"
         }
       ]
@@ -113,7 +113,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[5m])) / sum(rate(http_server_request_duration_seconds_count[5m]))",
+          "expr": "(sum(rate(http_server_request_duration_count{job=~\".*/skills-mcp\",http_response_status_code=~\"5..\"}[5m])) or vector(0)) / sum(rate(http_server_request_duration_count{job=~\".*/skills-mcp\"}[5m]))",
           "legendFormat": "5xx ratio"
         }
       ]
@@ -145,7 +145,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (rate(skills_mcp_tool_calls_total[5m]))",
+          "expr": "sum by (outcome) (rate(skills_mcp_tool_calls{job=~\".*/skills-mcp\"}[5m]))",
           "legendFormat": "{{outcome}}"
         }
       ]
@@ -177,7 +177,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, skills_store_operation) (rate(skills_store_operation_duration_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, skills_store_operation) (rate(skills_store_operation_duration_bucket{job=~\".*/skills-mcp\"}[5m])))",
           "legendFormat": "{{skills_store_operation}}"
         }
       ]
@@ -209,7 +209,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, skills_blob_operation) (rate(skills_blob_operation_duration_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, skills_blob_operation) (rate(skills_blob_operation_duration_bucket{job=~\".*/skills-mcp\"}[5m])))",
           "legendFormat": "{{skills_blob_operation}}"
         }
       ]
@@ -241,7 +241,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (skills_blob_operation) (rate(skills_blob_operation_duration_seconds_count{outcome=\"error\"}[5m]))",
+          "expr": "(sum by (skills_blob_operation) (rate(skills_blob_operation_duration_count{job=~\".*/skills-mcp\",outcome=\"error\"}[5m]))) or vector(0)",
           "legendFormat": "errors {{skills_blob_operation}}"
         },
         {
@@ -250,7 +250,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (skills_blob_operation) (rate(skills_blob_retries_total[5m]))",
+          "expr": "(sum by (skills_blob_operation) (rate(skills_blob_retries{job=~\".*/skills-mcp\"}[5m]))) or vector(0)",
           "legendFormat": "retries {{skills_blob_operation}}"
         },
         {
@@ -259,7 +259,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (skills_blob_operation) (rate(skills_blob_circuit_rejected_total[5m]))",
+          "expr": "(sum by (skills_blob_operation) (rate(skills_blob_circuit_rejected{job=~\".*/skills-mcp\"}[5m]))) or vector(0)",
           "legendFormat": "rejected {{skills_blob_operation}}"
         }
       ]
@@ -291,7 +291,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (db_client_connection_state) (db_client_connection_count)",
+          "expr": "max by (db_client_connection_state) (db_client_connection_count{job=~\".*/skills-mcp\"})",
           "legendFormat": "{{db_client_connection_state}}"
         }
       ]
@@ -323,7 +323,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(db_client_connection_pending_requests)",
+          "expr": "max(db_client_connection_pending_requests{job=~\".*/skills-mcp\"})",
           "legendFormat": "waiting"
         }
       ]
@@ -355,7 +355,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(db_client_connection_wait_time_seconds_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(db_client_connection_wait_time_bucket{job=~\".*/skills-mcp\"}[5m])))",
           "legendFormat": "p95 wait"
         }
       ]
@@ -387,8 +387,40 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(skills_content_gc_deleted_total[5m]))",
+          "expr": "(sum(rate(skills_content_gc_deleted{job=~\".*/skills-mcp\"}[5m]))) or vector(0)",
           "legendFormat": "gc deleted/s"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Authenticated requests by identity",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (skills_identity_name) (rate(skills_identity_requests{job=~\".*/skills-mcp\"}[5m]))",
+          "legendFormat": "{{skills_identity_name}}"
         }
       ]
     }
