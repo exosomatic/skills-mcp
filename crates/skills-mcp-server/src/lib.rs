@@ -154,10 +154,10 @@ pub struct ReadSkillFileArgs {
 
 #[tool_router]
 impl SkillsServer {
-    /// List skills with their descriptions and file paths. Page with `nextCursor`.
+    /// Discover available skills, including workflow skills that provide instructions for specific tasks.
     #[tool(
         name = "list_skills",
-        description = "List skills with their descriptions and file paths. Page with nextCursor."
+        description = "Discover available skills, including workflow skills that provide instructions for specific tasks. Before starting repository work, call this tool and check whether a relevant skill applies. Read its SKILL.md with read_skill_file and follow its instructions. Returns descriptions and file paths; page with nextCursor."
     )]
     async fn tool_list_skills(
         &self,
@@ -201,10 +201,10 @@ impl SkillsServer {
         .await
     }
 
-    /// Read one file of an existing skill, returning its content and digest.
+    /// Read one file of an existing skill, including a skill's SKILL.md instructions.
     #[tool(
         name = "read_skill_file",
-        description = "Read one file of an existing skill (default SKILL.md). Returns its text, or base64 for files that are not valid UTF-8, plus its digest."
+        description = "Read one file of an existing skill. Use this to read the SKILL.md instructions for a relevant skill returned by list_skills. Defaults to SKILL.md. Returns its text, or base64 for files that are not valid UTF-8, plus its digest."
     )]
     async fn tool_read_skill_file(
         &self,
@@ -624,6 +624,22 @@ mod tests {
         let mut names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
         names.sort_unstable();
         assert_eq!(names, ["list_skills", "read_skill_file"]);
+
+        let list_description = tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == "list_skills")
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap();
+        assert!(list_description.contains("Before starting repository work"));
+
+        let read_description = tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == "read_skill_file")
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap();
+        assert!(read_description.contains("SKILL.md instructions"));
     }
 
     #[tokio::test]
