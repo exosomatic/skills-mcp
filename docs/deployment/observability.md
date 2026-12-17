@@ -35,7 +35,7 @@ calls get `store.*` child spans, and object storage calls get `blob.*` spans wit
 | `http.server.request.duration` | histogram, seconds | `http.request.method`, `http.route`, `http.response.status_code` |
 | `skills.mcp.tool.calls` | counter | `mcp.tool.name`, `outcome` (`ok`, `tool_error`, `protocol_error`) |
 | `skills.mcp.tool.duration` | histogram, seconds | `mcp.tool.name`, `outcome` |
-| `skills.mcp.resource.accesses` | counter | `mcp.operation`, `skill.path`, `file.path` when reading a file, `outcome` (`ok`) |
+| `skills.mcp.resource.accesses` | counter | `mcp.operation`, `outcome` (`ok`) |
 | `skills.store.operation.duration` | histogram, seconds | `skills.store.operation` (store method), `outcome` |
 | `db.client.connection.wait_time` | histogram, seconds | none. Time a request waited for a pooled connection |
 | `db.client.connection.count` | gauge | `db.client.connection.state` (`used`, `idle`) |
@@ -48,12 +48,15 @@ calls get `store.*` child spans, and object storage calls get `blob.*` spans wit
 The pool gauges describe the process's database pool. Each process has one pool.
 
 Resource access metrics cover successful MCP skill listings, skill lookups, and file reads. A listing records
-one access for each skill returned on that page. File reads record the skill and file paths. These path
-attributes make per-skill and per-file queries possible, but can create many metric series when paths vary
-across a large installation.
+one access for each skill returned on that page. Metric labels are bounded to operation and outcome. Structured
+`info` logs for successful accesses include `mcp.operation` and `skill.path`, plus `file.path` for file reads;
+use log queries when you need to find activity for a particular resource. These paths may contain names that
+are sensitive in your environment, so route and retain access logs accordingly.
 
 **Logs** are structured events with their trace context. Internal errors are logged at `error` level with
-the details. The client receives only a generic message.
+the details. Successful resource access events are logged at `info` level with the resource paths. Rejected
+OIDC access tokens are logged at `warn` level with a reason, without token contents. The client receives only
+a generic message for internal errors and rejected credentials.
 
 ## Kubernetes
 
