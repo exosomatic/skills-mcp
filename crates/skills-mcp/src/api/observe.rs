@@ -46,6 +46,7 @@ pub async fn observe(req: Request, next: Next) -> Response {
 
     let span = tracing::info_span!(
         "HTTP request",
+        "otel.kind" = "server",
         "http.request.method" = %method,
         "http.route" = %route,
         "http.response.status_code" = tracing::field::Empty,
