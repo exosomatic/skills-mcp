@@ -115,8 +115,9 @@ URL and your key, and the commands add the server for the current user, so it is
     }
     ```
 
-Once connected, agents can list skills with `list_skills` and read them with `read_skill_file`. Ask your
-agent something like "list the skills available to you" to confirm `git-workflow` appears. See
+Once connected, agents can list skills with `list_skills` and read them with `read_skill_file`. Before
+starting repository work, ask the agent to check for relevant workflow skills and read their `SKILL.md`
+instructions. For example, ask it to list available skills and confirm `git-workflow` appears. See
 [MCP server](skills/mcp.md) for every tool.
 
 ## Next steps
