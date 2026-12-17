@@ -38,14 +38,27 @@ A token with the admin scope can manage API keys over the API.
 `WWW-Authenticate` header points there. A client reads the metadata to find the issuer in
 `authorization_servers`, and requests the scopes it lists. The client must send the MCP URL as the `resource`
 parameter (RFC 8707), so the token's `aud` matches `AUTH_OIDC_AUDIENCE`. The metadata is served only when an
-identity provider is configured. It is public, so it needs no key. The metadata lists only the read and write
-scopes, so a client that needs the admin scope for the key routes must request it itself.
+identity provider is configured. It is public, so it needs no key. The metadata lists only the read scope used by
+MCP tools. The HTTP management API's write and admin scopes are not advertised to MCP clients.
+
+When browser sign-in is configured, skills-mcp also acts as an OAuth authorization server for CIMD clients.
+It publishes `/.well-known/oauth-authorization-server`, accepts authorization-code with PKCE and refresh-token
+grants, and fetches each CIMD document from its public HTTPS URL. Authorization codes are single-use and
+short-lived. skills-mcp issues encrypted, scoped access tokens that wrap provider tokens, so a user's additional
+provider permissions do not expand the client's consent. Refresh tokens are encrypted and bound to the CIMD
+client, so harnesses refresh through `POST /oauth/token` without repeating interactive login.
+The provider must issue refresh tokens and accept `<AUTH_PUBLIC_URL>/oauth/callback` as a redirect URI. Before
+redirecting to the provider, skills-mcp shows the user only scopes needed by MCP tools. The current MCP tools are
+read-only, so the consent screen offers only read access. The HTTP management API's write and admin permissions
+are not MCP tool scopes and are not offered to MCP clients. Both `serve` and `api` expose the MCP OAuth endpoints;
+`api` additionally serves the management API and UI.
 
 For browser sign-in, also set these, and create a client for the UI at the provider:
 
 - **Client:** authorization code flow with PKCE (S256). A public client needs no secret. For a confidential
   client, set `AUTH_OIDC_CLIENT_SECRET`.
-- **Redirect URI:** `<AUTH_PUBLIC_URL>/api/v1/auth/callback`.
+- **Redirect URIs:** `<AUTH_PUBLIC_URL>/api/v1/auth/callback` for the web UI and
+  `<AUTH_PUBLIC_URL>/oauth/callback` for MCP clients.
 - **Scopes:** allow `openid offline_access`, the read, write and admin scopes. The provider must issue
   refresh tokens, so sessions can outlive one access token.
 

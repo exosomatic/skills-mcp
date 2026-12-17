@@ -9,10 +9,12 @@ use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Header, Validation, decode, decode_header};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 use skills_core::{AuthError, Authenticator, BoxError, Principal, Scope};
 
 use crate::resource::ProtectedResource;
@@ -34,6 +36,11 @@ const ALLOWED_ALGORITHMS: [Algorithm; 9] = [
 /// A key the server has not seen is fetched again, but no more often than this. Stops a stream of
 /// made-up `kid`s from hammering the identity provider.
 const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Builds the S256 PKCE challenge for a verifier.
+pub fn pkce_challenge(verifier: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
 
 /// How the server trusts an identity provider. Set with the `AUTH_OIDC_*` options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +66,7 @@ pub struct OidcConfig {
 }
 
 /// Tokens from the provider's token endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TokenSet {
     pub access_token: String,
     /// Present when the provider issues one, for refreshing the access token.
@@ -110,6 +117,11 @@ pub struct OidcAuthenticator {
 }
 
 impl OidcAuthenticator {
+    /// Scope value that grants read access to MCP tools.
+    pub fn read_scope_name(&self) -> &str {
+        &self.config.read_scope
+    }
+
     /// Checks the configuration, finds the JWKS through discovery when it is not set, and loads the
     /// keys. Fails if the provider cannot be reached, so the server does not start half-configured.
     pub async fn connect(config: OidcConfig) -> Result<Self, BoxError> {
@@ -169,15 +181,12 @@ impl OidcAuthenticator {
     }
 
     /// The protected-resource metadata this server publishes (RFC 9728): the audience as the resource,
-    /// the issuer as the authorization server, and the read and write scopes.
+    /// the issuer as the authorization server, and the scope used by the read-only MCP tools.
     pub fn protected_resource(&self) -> Result<ProtectedResource, BoxError> {
         ProtectedResource::new(
             &self.config.audience,
             &self.config.issuer,
-            vec![
-                self.config.read_scope.clone(),
-                self.config.write_scope.clone(),
-            ],
+            vec![self.config.read_scope.clone()],
         )
     }
 
@@ -249,6 +258,46 @@ impl Authenticator for OidcAuthenticator {
 }
 
 impl OidcAuthenticator {
+    /// Provider scope names represented by the verified permissions in `principal`.
+    pub fn granted_scope_names(&self, principal: &Principal) -> Vec<String> {
+        let mut names = Vec::new();
+        if principal.has(Scope::Read) {
+            names.push(self.config.read_scope.clone());
+        }
+        if principal.has(Scope::Write) {
+            names.push(self.config.write_scope.clone());
+        }
+        if principal.has(Scope::Admin) {
+            names.push(self.config.admin_scope.clone());
+        }
+        names
+    }
+
+    /// Removes permissions not included in the OAuth client grant.
+    pub fn restrict_principal_scopes(
+        &self,
+        principal: &Principal,
+        allowed: &[String],
+    ) -> Principal {
+        let has = |scope: Scope, configured: &str| {
+            principal.has(scope) && allowed.iter().any(|name| name == configured)
+        };
+        let mut scopes = Vec::new();
+        if has(Scope::Read, &self.config.read_scope) {
+            scopes.push(Scope::Read);
+        }
+        if has(Scope::Write, &self.config.write_scope) {
+            scopes.push(Scope::Write);
+        }
+        if has(Scope::Admin, &self.config.admin_scope) {
+            scopes.push(Scope::Admin);
+        }
+        Principal {
+            name: principal.name.clone(),
+            scopes,
+        }
+    }
+
     /// The browser sign-in settings, or an error when browser sign-in is not configured.
     fn browser_or_err(&self) -> Result<&BrowserLogin, BoxError> {
         self.browser
@@ -316,7 +365,18 @@ impl OidcAuthenticator {
 
     async fn verify_for(&self, bearer: &str, audiences: &[&str]) -> Result<Verified, AuthError> {
         let header = decode_header(bearer).map_err(|_| {
-            tracing::warn!(reason = "malformed_header", "OIDC access token rejected");
+            let token_parts = bearer.bytes().filter(|byte| *byte == b'.').count() + 1;
+            let token_length = match bearer.len() {
+                0..=127 => "short",
+                128..=1023 => "medium",
+                _ => "long",
+            };
+            tracing::warn!(
+                reason = "malformed_header",
+                token_parts,
+                token_length,
+                "OIDC access token rejected"
+            );
             AuthError::Unauthenticated
         })?;
         if !ALLOWED_ALGORITHMS.contains(&header.alg) {
@@ -496,6 +556,14 @@ mod tests {
             http: reqwest::Client::new(),
             browser: None,
         }
+    }
+
+    #[test]
+    fn protected_resource_only_advertises_scopes_used_by_mcp_tools() {
+        let mut auth = authenticator("scope");
+        auth.config.audience = "https://skills.example.com/mcp".into();
+        let metadata = auth.protected_resource().unwrap();
+        assert_eq!(metadata.scopes_supported, ["skills:read"]);
     }
 
     fn claims(value: Value) -> Map<String, Value> {

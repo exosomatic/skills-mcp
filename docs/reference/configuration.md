@@ -32,10 +32,10 @@ keys with `skills-mcp keys`; see [Management API](../skills/api.md#authenticatio
 | `AUTH_OIDC_READ_SCOPE` | `--oidc-read-scope` | optional | Scope value that grants `read`. Defaults to `skills:read`. |
 | `AUTH_OIDC_WRITE_SCOPE` | `--oidc-write-scope` | optional | Scope value that grants `write`. Defaults to `skills:write`. |
 | `AUTH_OIDC_ADMIN_SCOPE` | `--oidc-admin-scope` | optional | Scope value that grants `admin`, which manages API keys. Defaults to `skills:admin`. |
-| `AUTH_OIDC_CLIENT_ID` | `--oidc-client-id` | optional | Client ID the server uses to sign users in through the [web UI](../skills/ui.md). Unset means browser sign-in is off. |
+| `AUTH_OIDC_CLIENT_ID` | `--oidc-client-id` | optional | Client ID the server uses to sign users in through the [web UI](../skills/ui.md) and broker MCP client sign-in. Unset means browser sign-in and the CIMD OAuth proxy are off. |
 | `AUTH_OIDC_CLIENT_SECRET` | `--oidc-client-secret` | optional | Client secret, for a confidential client. Leave unset for a public client, which relies on PKCE. |
-| `AUTH_PUBLIC_URL` | `--public-url` | yes with `AUTH_OIDC_CLIENT_ID` | The origin users open, such as `https://skills.example.com`. Browser sessions need it: it sets the sign-in redirect and the origin that state-changing requests must come from. It must be an origin, with no path, query or fragment; the server refuses to start otherwise. |
-| `AUTH_ENCRYPTION_KEY` | `--encryption-key` | yes with `AUTH_OIDC_CLIENT_ID` | 32-byte key, base64, that encrypts the provider's tokens and the sign-in verifier in the database (AES-256-GCM). Generate with `openssl rand -base64 32`. Changing it ends existing browser sessions, since their tokens no longer open. |
+| `AUTH_PUBLIC_URL` | `--public-url` | yes with `AUTH_OIDC_CLIENT_ID` | The origin users open, such as `https://skills.example.com`. Browser sessions and CIMD OAuth use it for redirects and OAuth issuer metadata. It must be an origin, with no path, query or fragment; the server refuses to start otherwise. |
+| `AUTH_ENCRYPTION_KEY` | `--encryption-key` | yes with `AUTH_OIDC_CLIENT_ID` | 32-byte key, base64, that encrypts provider tokens, OAuth grants and sign-in verifiers (AES-256-GCM). Generate with `openssl rand -base64 32`. Changing it ends existing browser sessions and invalidates active CIMD refresh tokens. |
 | `AUTH_SESSION_TTL_SECS` | `--session-ttl-secs` | optional | How long a browser session lasts before the user signs in again. Defaults to `43200` (12 hours). |
 
 Browser sign-in runs on the server. It uses the authorization code flow with PKCE, and the server holds the
@@ -43,8 +43,9 @@ provider's tokens, refreshing them as needed. The tokens are encrypted in the da
 `AUTH_ENCRYPTION_KEY`. Session ids and API keys are stored as SHA-256 hashes, which allows the lookup a
 request needs; they are random 256-bit values, so a fast hash is enough. The browser gets only a session
 cookie. Register
-`<AUTH_PUBLIC_URL>/api/v1/auth/callback` as the redirect URI at the provider. The server makes the token
-requests, so the provider needs no CORS setup. The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over
+`<AUTH_PUBLIC_URL>/api/v1/auth/callback` and `<AUTH_PUBLIC_URL>/oauth/callback` as redirect URIs at the provider.
+The first is for the web UI; the second brokers MCP client sign-in. The server makes the token requests, so the
+provider needs no CORS setup. The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over
 HTTPS. The sign-in also sets a short-lived `skills_login_state` cookie (`__Host-skills_login_state` over HTTPS)
 that the callback must receive, so the browser that starts a sign-in must finish it. The provider must issue refresh tokens: the server asks for `offline_access`.
 
