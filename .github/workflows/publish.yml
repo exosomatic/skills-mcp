@@ -1,18 +1,50 @@
 name: Publish
 
-# Publishes the image and the Helm chart to GitHub Container Registry on pushes to main and on version tags.
+# Publishes signed images and Helm charts on pushes to main, version tags, and manual PR test runs.
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  identify-pr:
+    name: identify PR for selected branch
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.find.outputs.number }}
+      short_sha: ${{ steps.find.outputs.short_sha }}
+    steps:
+      - name: Find the open PR for this branch and commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}"
+          prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$head" --state open --json number,headRefOid)"
+          count="$(jq 'length' <<< "$prs")"
+          if [[ "$count" != 1 ]]; then
+            echo "Expected exactly one open PR for $head; found $count. Select the PR branch and retry." >&2
+            exit 1
+          fi
+          pr_sha="$(jq -r '.[0].headRefOid' <<< "$prs")"
+          if [[ "$pr_sha" != "$GITHUB_SHA" ]]; then
+            echo "The selected branch moved after this run started. Start a new run for the latest PR commit." >&2
+            exit 1
+          fi
+          echo "number=$(jq -r '.[0].number' <<< "$prs")" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
   docs:
     name: publish docs to GitHub Pages
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,6 +65,8 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   publish-image:
+    needs: identify-pr
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || needs.identify-pr.result == 'success') }}
     permissions:
       contents: read
       id-token: write
@@ -48,10 +82,11 @@ jobs:
       cache-mode: max
       meta-images: ghcr.io/${{ github.repository }}
       meta-tags: |
-        type=ref,event=branch
-        type=semver,pattern={{version}}
-        type=semver,pattern={{major}}.{{minor}}
-        type=sha
+        type=raw,value=pr-${{ needs.identify-pr.outputs.number }}-${{ needs.identify-pr.outputs.short_sha }},enable=${{ github.event_name == 'workflow_dispatch' }}
+        type=ref,event=branch,enable=${{ github.event_name != 'workflow_dispatch' }}
+        type=semver,pattern={{version}},enable=${{ github.event_name != 'workflow_dispatch' }}
+        type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name != 'workflow_dispatch' }}
+        type=sha,enable=${{ github.event_name != 'workflow_dispatch' }}
       source-date-epoch: commit
       set-meta-labels: true
       set-meta-annotations: true
@@ -69,7 +104,8 @@ jobs:
   # Sign the image index by digest so consumers can verify the image.
   sign-image:
     name: sign image
-    needs: publish-image
+    needs: [publish-image, identify-pr]
+    if: ${{ !cancelled() && needs.publish-image.result == 'success' && (github.event_name != 'workflow_dispatch' || needs.identify-pr.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -78,6 +114,8 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       DIGEST: ${{ needs.publish-image.outputs.digest }}
+      PR_NUMBER: ${{ needs.identify-pr.outputs.number }}
+      PR_SHORT_SHA: ${{ needs.identify-pr.outputs.short_sha }}
     steps:
       - name: Check the image digest
         run: |
@@ -99,11 +137,18 @@ jobs:
             --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "$IMAGE@$DIGEST" > /dev/null
+      - name: Publish image reference
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "## Test artifacts for PR #$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: \`$IMAGE:pr-$PR_NUMBER-$PR_SHORT_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Digest: \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
 
   publish-chart:
     name: publish helm chart
-    # The chart's appVersion points at an image; publish it only once that image exists and is signed.
-    needs: sign-image
+    # The chart's appVersion points at the image built for this ref; publish it only once that image exists and is signed.
+    needs: [sign-image, identify-pr]
+    if: ${{ !cancelled() && needs.sign-image.result == 'success' && (github.event_name != 'workflow_dispatch' || needs.identify-pr.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -120,12 +165,19 @@ jobs:
         run: helm lint charts/skills-mcp
       - name: Package chart
         id: package
+        env:
+          PR_NUMBER: ${{ needs.identify-pr.outputs.number }}
+          PR_SHORT_SHA: ${{ needs.identify-pr.outputs.short_sha }}
         run: |
           chart_version="$(awk '/^version:/ {print $2}' charts/skills-mcp/Chart.yaml)"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             # Release: chart and image both use the tag version.
             chart_version="${GITHUB_REF_NAME#v}"
             app_version="$chart_version"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # Manual PR builds are addressable by PR number and the exact source commit.
+            chart_version="${chart_version}-pr.${PR_NUMBER}.${PR_SHORT_SHA}"
+            app_version="pr-${PR_NUMBER}-${PR_SHORT_SHA}"
           else
             # Main: a unique pre-release per commit. The image has a matching sha-<short> tag.
             short_sha="${GITHUB_SHA::7}"
@@ -179,3 +231,9 @@ jobs:
             --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "$ref@$digest" > /dev/null
+      - name: Publish chart reference
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CHART_VERSION: ${{ steps.package.outputs.chart_version }}
+        run: |
+          echo "Chart: \`oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/skills-mcp:$CHART_VERSION\`" >> "$GITHUB_STEP_SUMMARY"
