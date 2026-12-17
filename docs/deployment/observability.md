@@ -36,7 +36,7 @@ calls get `store.*` child spans, and object storage calls get `blob.*` spans wit
 | `skills.identity.requests` | counter | `skills.identity.name` (API key name or OIDC subject) |
 | `skills.mcp.tool.calls` | counter | `mcp.tool.name`, `outcome` (`ok`, `tool_error`, `protocol_error`) |
 | `skills.mcp.tool.duration` | histogram, seconds | `mcp.tool.name`, `outcome` |
-| `skills.mcp.resource.accesses` | counter | `mcp.operation`, `outcome` (`ok`) |
+| `skills.mcp.resource.accesses` | counter | `mcp.operation`, `skill.path`, `outcome` (`ok`) |
 | `skills.store.operation.duration` | histogram, seconds | `skills.store.operation` (store method), `outcome` |
 | `db.client.connection.wait_time` | histogram, seconds | none. Time a request waited for a pooled connection |
 | `db.client.connection.count` | gauge | `db.client.connection.state` (`used`, `idle`) |
@@ -51,10 +51,14 @@ The pool gauges describe the process's database pool. Each process has one pool.
 Identity activity counts authenticated, authorized HTTP requests, including MCP requests; rejected and unauthenticated requests are excluded. The identity label is the stable principal name (an API key name or OIDC subject), never a credential. Its number of metric series grows with the number of active identities.
 
 Resource access metrics cover successful MCP skill listings, skill lookups, and file reads. A listing records
-one access for each skill returned on that page. Metric labels are bounded to operation and outcome. Structured
-`info` logs for successful accesses include `mcp.operation` and `skill.path`, plus `file.path` for file reads;
-use log queries when you need to find activity for a particular resource. These paths may contain names that
-are sensitive in your environment, so route and retain access logs accordingly.
+one access for each skill returned on that page. The `skill.path` metric label creates one series per accessed
+skill and operation, so series count grows with the catalog. It also exposes skill names to the metrics backend;
+review that label before exporting metrics to a shared backend. Structured `info` logs for successful accesses
+also include `file.path` for file reads; route and retain access logs accordingly.
+
+The Grafana dashboard shows raw counter totals for tool calls and per-skill reads since each process started.
+These values are exact integers from the counters; they reset on process restart. Use rate or increase queries for
+time-window views, which Prometheus estimates from scrape samples and may return fractional values.
 
 **Logs** are structured events with their trace context. Internal errors are logged at `error` level with
 the details. Successful resource access events are logged at `info` level with the resource paths. Rejected

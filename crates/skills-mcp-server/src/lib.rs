@@ -47,7 +47,7 @@ static TOOL_DURATION: LazyLock<Histogram<f64>> = LazyLock::new(|| {
         .build()
 });
 
-/// Successful reads and metadata accesses, by MCP operation.
+/// Successful reads and metadata accesses, by MCP operation and skill.
 static RESOURCE_ACCESSES: LazyLock<Counter<u64>> = LazyLock::new(|| {
     global::meter("skills-mcp")
         .u64_counter("skills.mcp.resource.accesses")
@@ -66,6 +66,7 @@ fn record_skill_access(operation: &'static str, skill: &str) {
         1,
         &[
             KeyValue::new("mcp.operation", operation),
+            KeyValue::new("skill.path", skill.to_owned()),
             KeyValue::new("outcome", "ok"),
         ],
     );
@@ -81,6 +82,7 @@ fn record_file_access(operation: &'static str, skill: &str, file: &str) {
     );
     let attributes = [
         KeyValue::new("mcp.operation", operation),
+        KeyValue::new("skill.path", skill.to_owned()),
         KeyValue::new("outcome", "ok"),
     ];
     RESOURCE_ACCESSES.add(1, &attributes);
