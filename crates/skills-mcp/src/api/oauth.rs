@@ -283,7 +283,7 @@ async fn client_document(client_id: &str) -> Result<ClientDocument, String> {
     let port = url.port_or_known_default().ok_or("CIMD URL has no port")?;
     let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
         .await
-        .map_err(|_| "could not resolve CIMD host")?
+        .map_err(|_| format!("could not resolve CIMD host {host}; check DNS and egress policy"))?
         .collect();
     if addresses.is_empty() || addresses.iter().any(|addr| !is_public_ip(addr.ip())) {
         return Err("CIMD host must resolve only to public IP addresses".into());
@@ -298,9 +298,16 @@ async fn client_document(client_id: &str) -> Result<ClientDocument, String> {
         .get(url)
         .send()
         .await
-        .map_err(|_| "could not fetch CIMD document")?;
+        .map_err(|_| {
+            format!(
+                "could not fetch CIMD document from {host}; check HTTPS egress and that the URL is reachable without redirects"
+            )
+        })?;
     if !response.status().is_success() {
-        return Err("CIMD document was not found".into());
+        return Err(format!(
+            "CIMD metadata URL returned HTTP {}",
+            response.status()
+        ));
     }
     if response
         .content_length()
@@ -519,9 +526,13 @@ async fn authorize(
     {
         return Err((StatusCode::BAD_REQUEST, "unsupported authorization request").into_response());
     }
-    let doc = client_document(&q.client_id)
-        .await
-        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid CIMD client").into_response())?;
+    let doc = client_document(&q.client_id).await.map_err(|reason| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid CIMD client: {reason}"),
+        )
+            .into_response()
+    })?;
     if !redirect_uri_allowed(&doc, &q.redirect_uri) {
         return Err((
             StatusCode::BAD_REQUEST,
