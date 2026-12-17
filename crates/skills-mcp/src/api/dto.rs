@@ -86,7 +86,7 @@ pub struct ListQuery {
 pub struct SearchQuery {
     /// Terms to search in skill paths, names, and descriptions.
     pub q: String,
-    /// Return matching paths after this value (`next_cursor` from the previous page).
+    /// Opaque cursor from `next_cursor` in the previous search page.
     pub cursor: Option<String>,
     /// Page size, 1 to 100. Defaults to 50.
     pub limit: Option<usize>,

@@ -25,7 +25,7 @@ references/checklist.md         ->  references%2Fchecklist.md
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/api/v1/skills?cursor=&limit=` | List skills with metadata and file manifests. `limit` is 1–100, default 50. |
-| `GET` | `/api/v1/search/skills?q=&cursor=&limit=` | Search skill paths, names, and descriptions. `q` is 1–256 characters; `limit` is 1–100, default 50. Results are ordered by path and use `next_cursor` for pagination. |
+| `GET` | `/api/v1/search/skills?q=&cursor=&limit=` | Search skill paths, names, and descriptions, ordered by relevance. `q` is 1–256 characters; `limit` is 1–100, default 50. Pass the opaque `next_cursor` value to fetch the next page. |
 | `POST` | `/api/v1/skills` | Create a skill from files. `SKILL.md` is required. |
 | `GET` | `/api/v1/skills/{path}` | Read one skill. |
 | `GET` | `/api/v1/skills/{path}/archive` | Download the skill and its own files as a zip. The files sit at the zip's root. Nested skills are not included. |

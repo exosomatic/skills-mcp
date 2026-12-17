@@ -108,16 +108,13 @@ pub async fn search_skills(
             "limit must be between 1 and {MAX_PAGE}"
         )));
     }
-    let summaries = state
+    let page = state
         .skills
         .search_skills(q, query.cursor.as_deref(), limit)
         .await?;
-    let next_cursor = (summaries.len() == limit)
-        .then(|| summaries.last().map(|s| s.path.clone()))
-        .flatten();
     Ok(Json(SkillPageDto {
-        skills: summaries.iter().map(SkillDto::from).collect(),
-        next_cursor,
+        skills: page.skills.iter().map(SkillDto::from).collect(),
+        next_cursor: page.next_cursor,
     }))
 }
 

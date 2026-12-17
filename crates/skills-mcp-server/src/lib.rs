@@ -229,7 +229,7 @@ impl SkillsServer {
                 .limit
                 .unwrap_or(TOOL_PAGE_DEFAULT)
                 .clamp(1, TOOL_PAGE_MAX);
-            let summaries = match self
+            let page = match self
                 .library
                 .search_skills(query, args.cursor.as_deref(), limit)
                 .await
@@ -237,25 +237,22 @@ impl SkillsServer {
                 Ok(summaries) => summaries,
                 Err(e) => return Ok(failure(internal_message(e))),
             };
-            let text = if summaries.is_empty() {
+            let text = if page.skills.is_empty() {
                 "No skills found.".to_string()
             } else {
-                summaries
+                page.skills
                     .iter()
                     .map(|s| format!("{} — {}", s.path, description_of(s)))
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            let next_cursor = (summaries.len() == limit)
-                .then(|| summaries.last().map(|s| s.path.clone()))
-                .flatten();
             let structured = json!({
-                "skills": summaries.iter().map(|s| json!({
+                "skills": page.skills.iter().map(|s| json!({
                     "path": s.path,
                     "description": description_of(s),
                     "files": s.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
-                "nextCursor": next_cursor,
+                "nextCursor": page.next_cursor,
             });
             Ok(success(text, structured))
         })
@@ -492,7 +489,7 @@ mod tests {
     use rmcp::{RoleClient, ServiceExt};
     use serde_json::json;
     use skills_core::path::split_candidates;
-    use skills_core::{FileContent, FileEntry, Skill, SkillSource, Writers};
+    use skills_core::{FileContent, FileEntry, Skill, SkillSearchPage, SkillSource, Writers};
 
     use super::*;
 
@@ -554,10 +551,10 @@ mod tests {
             query: &str,
             after: Option<&str>,
             limit: usize,
-        ) -> Result<Vec<SkillSummary>, BoxError> {
+        ) -> Result<SkillSearchPage, BoxError> {
             let query = query.to_lowercase();
             let skills = self.skills.lock().unwrap();
-            Ok(skills
+            let mut summaries: Vec<SkillSummary> = skills
                 .values()
                 .filter(|s| {
                     after.is_none_or(|a| s.path.as_str() > a)
@@ -570,9 +567,17 @@ mod tests {
                         .to_lowercase()
                         .contains(&query)
                 })
-                .take(limit)
                 .map(summary)
-                .collect())
+                .collect();
+            let has_more = summaries.len() > limit;
+            summaries.truncate(limit);
+            let next_cursor = has_more
+                .then(|| summaries.last().map(|skill| skill.path.clone()))
+                .flatten();
+            Ok(SkillSearchPage {
+                skills: summaries,
+                next_cursor,
+            })
         }
 
         async fn read_own_files(
