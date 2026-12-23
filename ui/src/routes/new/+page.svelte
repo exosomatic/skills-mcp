@@ -186,15 +186,19 @@ Describe the requests or situations where this skill applies.
 				role="tab"
 				aria-selected={mode === 'write'}
 				class={mode === 'write' ? 'active' : undefined}
-				onclick={() => (mode = 'write')}>Write SKILL.md</button
+				onclick={() => (mode = 'write')}
 			>
+				Write SKILL.md
+			</button>
 			<button
 				type="button"
 				role="tab"
 				aria-selected={mode === 'zip'}
 				class={mode === 'zip' ? 'active' : undefined}
-				onclick={() => (mode = 'zip')}>Upload a zip</button
+				onclick={() => (mode = 'zip')}
 			>
+				Upload a zip
+			</button>
 		</div>
 	</div>
 
