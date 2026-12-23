@@ -23,6 +23,7 @@
 	"devDependencies": {
 		"@sveltejs/adapter-static": "4.0.1",
 		"@sveltejs/kit": "3.5.3",
+		"@sveltejs/ts-content-mapper": "^0.2.2",
 		"@sveltejs/vite-plugin-svelte": "7.3.3",
 		"openapi-typescript": "7.13.0",
 		"oxfmt": "0.81.0",
@@ -30,7 +31,7 @@
 		"svelte": "5.60.2",
 		"svelte-check": "4.8.1",
 		"tsrs": "7.1.0",
-		"typescript": "6.0.3",
+		"typescript": "7.1.2",
 		"vite": "8.4.4"
 	},
 	"packageManager": "pnpm@12.30.1"
