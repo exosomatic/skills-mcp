@@ -50,14 +50,14 @@
 	</div>
 
 	<footer>
-		{#if error}<p class="error small">{error}</p>{:else}<span class="hint"
-				>Changes apply when you save.</span
-			>{/if}
+		{#if error}<p class="error small">{error}</p>{:else}<span class="hint">
+				Changes apply when you save.
+			</span>{/if}
 		<div class="actions">
 			<button type="button" class="ghost" onclick={onCancel} disabled={saving}>Cancel</button>
-			<button type="submit" class="primary" disabled={saving}
-				>{saving ? 'Saving…' : 'Save frontmatter'}</button
-			>
+			<button type="submit" class="primary" disabled={saving}>
+				{saving ? 'Saving…' : 'Save frontmatter'}
+			</button>
 		</div>
 	</footer>
 </form>

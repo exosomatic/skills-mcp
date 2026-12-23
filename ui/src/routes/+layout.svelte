@@ -21,9 +21,9 @@
 	<div class="inner">
 		<a class="brand" href="/" aria-label="skills-mcp home">
 			<span class="mark" aria-hidden="true">
-				<svg viewBox="0 0 16 16" width="15" height="15"
-					><path d="M3 3.5h10v2H3zm0 3.5h10v2H3zm0 3.5h6.5v2H3z" fill="currentColor" /></svg
-				>
+				<svg viewBox="0 0 16 16" width="15" height="15">
+					<path d="M3 3.5h10v2H3zm0 3.5h10v2H3zm0 3.5h6.5v2H3z" fill="currentColor" />
+				</svg>
 			</span>
 			<span>skills-mcp</span>
 		</a>
