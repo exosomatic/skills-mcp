@@ -185,7 +185,7 @@ Describe the requests or situations where this skill applies.
 				type="button"
 				role="tab"
 				aria-selected={mode === 'write'}
-				class:active={mode === 'write'}
+				class={mode === 'write' ? 'active' : undefined}
 				onclick={() => (mode = 'write')}
 			>
 				Write SKILL.md
@@ -194,7 +194,7 @@ Describe the requests or situations where this skill applies.
 				type="button"
 				role="tab"
 				aria-selected={mode === 'zip'}
-				class:active={mode === 'zip'}
+				class={mode === 'zip' ? 'active' : undefined}
 				onclick={() => (mode = 'zip')}
 			>
 				Upload a zip
@@ -235,8 +235,7 @@ Describe the requests or situations where this skill applies.
 			<header><h2>Zip</h2></header>
 			<div class="body stack-sm">
 				<label
-					class="dropzone"
-					class:over={dragging}
+					class={['dropzone', { over: dragging }]}
 					ondragover={(e) => {
 						e.preventDefault();
 						dragging = true;

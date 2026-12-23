@@ -28,8 +28,8 @@
 			<span>skills-mcp</span>
 		</a>
 		<nav>
-			<a href="/" class:active={onSkills}>Skills</a>
-			<a href="/new" class:active={onNew}>New skill</a>
+			<a href="/" class={onSkills ? 'active' : undefined}>Skills</a>
+			<a href="/new" class={onNew ? 'active' : undefined}>New skill</a>
 			<a href="/docs" data-sveltekit-reload>API docs</a>
 		</nav>
 		<div class="spacer"></div>

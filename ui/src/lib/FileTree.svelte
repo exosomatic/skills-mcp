@@ -110,14 +110,17 @@
 {#snippet branch(node: Node, depth: number)}
 	<li>
 		{#if node.dir}
-			{@const expanded = open.has(node.path)}
 			<button
 				class="row folder"
 				style="--depth: {depth}"
-				aria-expanded={expanded}
+				aria-expanded={open.has(node.path)}
 				onclick={() => toggle(node.path)}
 			>
-				<svg class="chevron" class:expanded viewBox="0 0 16 16" aria-hidden="true">
+				<svg
+					class={['chevron', { expanded: open.has(node.path) }]}
+					viewBox="0 0 16 16"
+					aria-hidden="true"
+				>
 					<path
 						d="M6 4l4 4-4 4"
 						fill="none"
@@ -132,7 +135,7 @@
 				{#if node.isSkill}<span class="tag">skill</span>{/if}
 				<span class="meta">{node.count} · {formatBytes(node.size)}</span>
 			</button>
-			{#if expanded}
+			{#if open.has(node.path)}
 				<ul>
 					{#each node.children as child (child.path)}
 						{@render branch(child, depth + 1)}
