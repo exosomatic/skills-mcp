@@ -23,7 +23,7 @@
 
 <div class="rows">
 	{#each rows as row (row.id)}
-		<div class="field" class:locked={row.locked}>
+		<div class={['field', { locked: row.locked }]}>
 			<div class="key">
 				{#if row.locked}
 					<span class="mono key-text">{row.key}</span>
@@ -42,7 +42,7 @@
 					oninput={(event) => (row.value = event.currentTarget.value)}
 					rows={rowsFor(row.locked ? skillName : row.value)}
 					readonly={row.locked}
-					class:mono={row.json}
+					class={row.json ? 'mono' : undefined}
 					aria-label={`Value of ${row.key || 'new field'}`}></textarea>
 				<div class="value-meta">
 					{#if row.locked}

@@ -36,7 +36,7 @@
 		{:else}
 			<dl class="fields">
 				{#each entries as [key, value] (key)}
-					<div class="field" class:wide={wide(value)}>
+					<div class={['field', { wide: wide(value) }]}>
 						<dt class="mono">{key}</dt>
 						<dd>
 							{#if scalar(value) !== null}

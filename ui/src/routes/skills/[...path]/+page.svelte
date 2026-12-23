@@ -213,8 +213,7 @@
 			<div class="body stack-sm">
 				<input bind:value={folder} placeholder="Folder (optional), e.g. scripts" disabled={busy} />
 				<label
-					class="dropzone"
-					class:over={dragging}
+					class={['dropzone', { over: dragging }]}
 					ondragover={(e) => {
 						e.preventDefault();
 						dragging = true;
