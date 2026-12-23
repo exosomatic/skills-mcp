@@ -29,7 +29,7 @@
 		"oxlint": "1.96.0",
 		"svelte": "5.60.2",
 		"svelte-check": "4.7.9",
-		"tsrs": "7.1.0-beta.tsrs9",
+		"tsrs": "7.1.0",
 		"typescript": "6.0.3",
 		"vite": "8.4.1"
 	},
