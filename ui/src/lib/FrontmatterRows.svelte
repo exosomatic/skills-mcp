@@ -59,8 +59,10 @@
 					type="button"
 					class="ghost remove"
 					onclick={() => remove(row.id)}
-					aria-label={`Remove ${row.key || 'new field'}`}>Remove</button
+					aria-label={`Remove ${row.key || 'new field'}`}
 				>
+					Remove
+				</button>
 			{/if}
 		</div>
 	{/each}

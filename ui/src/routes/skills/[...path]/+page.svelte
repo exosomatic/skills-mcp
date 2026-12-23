@@ -155,9 +155,9 @@
 		<p class="lead mono small">{skill.path}</p>
 	</div>
 	<div class="actions">
-		<button onclick={() => goto(`/new?parent=${encodeURIComponent(skill.path)}`)} disabled={busy}
-			>New nested skill</button
-		>
+		<button onclick={() => goto(`/new?parent=${encodeURIComponent(skill.path)}`)} disabled={busy}>
+			New nested skill
+		</button>
 		<button onclick={download} disabled={busy}>Download .zip</button>
 		<button class="danger" onclick={remove} disabled={busy}>Delete skill</button>
 	</div>
@@ -183,8 +183,10 @@
 		<section class="panel">
 			<header>
 				<h2>Files</h2>
-				<span class="badge">{skill.files.length} {skill.files.length === 1 ? 'file' : 'files'}</span
-				>
+				<span class="badge">
+					{skill.files.length}
+					{skill.files.length === 1 ? 'file' : 'files'}
+				</span>
 			</header>
 			{#if skill.files.length === 0}
 				<p class="empty">This skill has no files yet.</p>
