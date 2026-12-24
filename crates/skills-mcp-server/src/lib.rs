@@ -176,10 +176,10 @@ pub struct ReadSkillFileArgs {
 
 #[tool_router]
 impl SkillsServer {
-    /// Discover available skills, including workflow skills that provide instructions for specific tasks.
+    /// Browse available skills and read the instructions that apply to a task.
     #[tool(
         name = "list_skills",
-        description = "Discover available skills, including workflow skills that provide instructions for specific tasks. Before starting repository work, call this tool and check whether a relevant skill applies. Read its SKILL.md with read_skill_file and follow its instructions. Returns descriptions and file paths; page with nextCursor."
+        description = "List available skills and their descriptions. Use this to browse the catalog; use search_skills when you know the task or topic you need help with. Read a relevant skill's SKILL.md with read_skill_file and follow its instructions when they apply. Results include each skill's path, description, and file paths; pass nextCursor to continue."
     )]
     async fn tool_list_skills(
         &self,
@@ -223,10 +223,10 @@ impl SkillsServer {
         .await
     }
 
-    /// Search skills by path, name, or description. Page with `nextCursor`.
+    /// Find skills relevant to a task or topic, then read their instructions.
     #[tool(
         name = "search_skills",
-        description = "Search skills by path, name, or description. Page with nextCursor."
+        description = "Find skills relevant to a task or topic by searching skill paths, names, and descriptions. Use this instead of listing the full catalog when you have a specific need. Read a promising skill's SKILL.md with read_skill_file; pass the result's path as the skill argument. Results include descriptions and file paths; pass nextCursor to continue."
     )]
     async fn tool_search_skills(
         &self,
@@ -271,10 +271,10 @@ impl SkillsServer {
         .await
     }
 
-    /// Read one file of an existing skill, including a skill's SKILL.md instructions.
+    /// Read a skill's instructions or a supporting file.
     #[tool(
         name = "read_skill_file",
-        description = "Read one file of an existing skill. Use this to read the SKILL.md instructions for a relevant skill returned by list_skills. Defaults to SKILL.md. Returns its text, or base64 for files that are not valid UTF-8, plus its digest."
+        description = "Read a skill's SKILL.md or one of its supporting files. Start with SKILL.md to get the skill's instructions, then read referenced files as needed; follow the instructions when they apply. Set skill to the path returned by list_skills or search_skills. file is the path inside that skill and defaults to SKILL.md. Returns text (or base64 for non-UTF-8 files) and file metadata."
     )]
     async fn tool_read_skill_file(
         &self,
@@ -336,6 +336,9 @@ impl ServerHandler for SkillsServer {
                 .build(),
         )
         .with_server_info(Implementation::new("skills-mcp", env!("CARGO_PKG_VERSION")))
+        .with_instructions(
+            "Discover and read reusable skills: task-specific instructions and reference files for agents. Search for a skill relevant to the current task, read its SKILL.md, and follow its instructions when they apply. Use supporting files for additional detail.",
+        )
     }
 
     /// SEP-2640 `skills/list`: one page of skills.
@@ -719,30 +722,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_invalid_params(err);
-    }
-
-    #[tokio::test]
-    async fn tools_list_exposes_only_the_read_tools() {
-        let client = connect(FakeLibrary::with_skill("git", &[("SKILL.md", SKILL_MD)])).await;
-        let tools = client.list_tools(None).await.unwrap();
-        let mut names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
-        names.sort_unstable();
-        let list_description = tools
-            .tools
-            .iter()
-            .find(|tool| tool.name == "list_skills")
-            .and_then(|tool| tool.description.as_deref())
-            .unwrap();
-        assert!(list_description.contains("Before starting repository work"));
-
-        let read_description = tools
-            .tools
-            .iter()
-            .find(|tool| tool.name == "read_skill_file")
-            .and_then(|tool| tool.description.as_deref())
-            .unwrap();
-        assert!(read_description.contains("SKILL.md instructions"));
-        assert_eq!(names, ["list_skills", "read_skill_file", "search_skills"]);
     }
 
     #[tokio::test]

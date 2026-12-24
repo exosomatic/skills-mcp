@@ -35,15 +35,15 @@ Implements the MCP Skills Extension, [SEP-2640](https://modelcontextprotocol.io/
 
 ## Tools
 
-Agents read skills through two tools. Changes go through the [management API](api.md).
+Agents can browse or search the catalog, then read a skill's instructions and supporting files. The server advertises this workflow in its initialization instructions and tool descriptions. Changes go through the [management API](api.md).
 
-| Tool | Arguments | Result |
-|------|-----------|--------|
-| `list_skills` | `cursor`, `limit` (1–100, default 50; larger values are clamped to 100) | Skills with descriptions and file paths. |
-| `search_skills` | `query`, `cursor`, `limit` (1–100, default 50; larger values are clamped to 100) | Skills matching terms in their path, name, or description, ordered by relevance, with descriptions and file paths. Pass `nextCursor` from a result to fetch the next page. |
-| `read_skill_file` | `skill`, `file` (default `SKILL.md`) | File content as text or base64, plus its `digest`. |
+| Tool | When to use it | Arguments and result |
+|------|---------------|---------------------|
+| `list_skills` | Browse the catalog when you do not have a specific topic in mind. | `cursor`, `limit` (1–100, default 50; larger values are clamped to 100). Returns skill paths, descriptions, and file paths. Pass `nextCursor` to continue. |
+| `search_skills` | Find skills for a specific task or topic without listing the whole catalog. | `query`, `cursor`, `limit` (1–100, default 50; larger values are clamped to 100). Searches paths, names, and descriptions, ordered by relevance. Pass `nextCursor` to continue. |
+| `read_skill_file` | Read a relevant skill's instructions, or a supporting file referenced by them. | `skill` is the path returned by list/search; `file` is a path inside that skill and defaults to `SKILL.md`. Returns file content as text or base64, plus metadata including its digest. |
 
-Tool failures come back as results with `isError: true`. An unknown tool name is a JSON-RPC error.
+A useful sequence is: search for a task-relevant skill (or list skills to browse), read its `SKILL.md`, then read any supporting files it references. Follow the instructions when they apply to the task. Tool failures come back as results with `isError: true`; an unknown tool name is a JSON-RPC error.
 
 ## Limits
 
