@@ -4,6 +4,24 @@
 	/** The field rows of a frontmatter form. The parent owns `rows` and turns them into fields. */
 	let { rows = $bindable(), skillName }: { rows: Row[]; skillName: string } = $props();
 
+	const guidance: Record<string, string> = {
+		description: 'What the skill does and when an agent should use it. Up to 1024 characters.',
+		license: 'License name or a reference to a bundled license file.',
+		compatibility:
+			'Optional environment requirements, such as products, packages, or network access. Up to 500 characters.',
+		metadata: 'Optional JSON object whose values must all be strings.',
+		'allowed-tools':
+			'Space-separated pre-approved tool names. Experimental; clients may ignore this.',
+	};
+
+	const placeholder: Record<string, string> = {
+		description: 'Describe the task and when to use this skill',
+		license: 'MIT or LICENSE.txt',
+		compatibility: 'Requires git and network access',
+		metadata: '{\n  "author": "example-org",\n  "version": "1.0"\n}',
+		'allowed-tools': 'Bash(git:*) Read',
+	};
+
 	/** Enough lines to show the value without scrolling, counting wrapped lines at about 70 characters. */
 	function rowsFor(value: string): number {
 		const lines = value
@@ -39,6 +57,7 @@
 			<div class="value">
 				<textarea
 					value={row.locked ? skillName : row.value}
+					placeholder={placeholder[row.key] ?? (row.json ? 'Enter a JSON value' : 'Value')}
 					oninput={(event) => (row.value = event.currentTarget.value)}
 					rows={rowsFor(row.locked ? skillName : row.value)}
 					readonly={row.locked}
@@ -47,6 +66,8 @@
 				<div class="value-meta">
 					{#if row.locked}
 						<span class="hint">From the skill's path</span>
+					{:else if guidance[row.key]}
+						<span class="hint">{guidance[row.key]}</span>
 					{:else if row.json}
 						<span class="hint">JSON value</span>
 					{/if}

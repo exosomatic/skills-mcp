@@ -31,6 +31,14 @@ pub enum FrontmatterError {
     MissingField(&'static str),
     #[error("frontmatter field {field:?} is longer than {max} characters")]
     TooLong { field: &'static str, max: usize },
+    #[error("frontmatter field {0:?} must be a string")]
+    InvalidField(&'static str),
+    #[error(
+        "frontmatter field \"name\" must contain only lowercase ASCII letters, digits, and single hyphens, and may not start or end with a hyphen"
+    )]
+    InvalidName,
+    #[error("frontmatter field \"metadata\" must be a mapping of string keys to string values")]
+    InvalidMetadata,
 }
 
 /// Parsed frontmatter. `value` is the full mapping, passed through verbatim.
@@ -83,9 +91,48 @@ pub fn parse(content: &str) -> Result<Frontmatter, FrontmatterError> {
         }
         Ok(text.to_string())
     };
+    let name = required("name", MAX_NAME_CHARS)?;
+    if name.starts_with('-')
+        || name.ends_with('-')
+        || name.contains("--")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(FrontmatterError::InvalidName);
+    }
+    let description = required("description", MAX_DESCRIPTION_CHARS)?;
+    if let Some(compatibility) = map.get("compatibility") {
+        let text = compatibility
+            .as_str()
+            .ok_or(FrontmatterError::InvalidField("compatibility"))?;
+        if text.trim().is_empty() {
+            return Err(FrontmatterError::MissingField("compatibility"));
+        }
+        if text.chars().count() > 500 {
+            return Err(FrontmatterError::TooLong {
+                field: "compatibility",
+                max: 500,
+            });
+        }
+    }
+    for field in ["license", "allowed-tools"] {
+        if map.get(field).is_some_and(|value| !value.is_string()) {
+            return Err(FrontmatterError::InvalidField(field));
+        }
+    }
+    if let Some(metadata) = map.get("metadata") {
+        let valid = metadata.as_object().is_some_and(|obj| {
+            obj.iter()
+                .all(|(key, value)| !key.is_empty() && value.is_string())
+        });
+        if !valid {
+            return Err(FrontmatterError::InvalidMetadata);
+        }
+    }
     Ok(Frontmatter {
-        name: required("name", MAX_NAME_CHARS)?,
-        description: required("description", MAX_DESCRIPTION_CHARS)?,
+        name,
+        description,
         value,
     })
 }
