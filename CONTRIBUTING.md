@@ -48,7 +48,7 @@ helm lint charts/skills-mcp --set postgresql.enabled=true
   `skills-mcp openapi`. The web UI's client types in `ui/src/lib/api/schema.d.ts` are generated from it: after
   an API change, run `just ui-types` and commit the result. CI fails if the file is out of date.
 - Keep dependencies minimal and justify new ones.
-- Use a conventional commit message as your PR title.
+- Use a conventional commit message as your PR title. Release Please uses conventional commits on `main` to open or update a release PR; merging it creates the version tag and GitHub release.
 
 ## Documentation
 
