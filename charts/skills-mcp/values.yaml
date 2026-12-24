@@ -8,7 +8,7 @@ image:
   repository: ghcr.io/exosomatic/skills-mcp
   # Pin a version (for example "0.1.0") or a sha-<commit> tag. Empty uses the chart's appVersion.
   # The image has no "latest" tag.
-  tag: ""
+  tag: "@sha256:02e3b73a064c37b24cac94507b035b66c65203bb5e5b01ccd5da8fa3c84271a6"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
