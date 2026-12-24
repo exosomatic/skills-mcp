@@ -337,7 +337,7 @@ impl ServerHandler for SkillsServer {
         )
         .with_server_info(Implementation::new("skills-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Discover and read reusable skills: task-specific instructions and reference files for agents. Search for a skill relevant to the current task, read its SKILL.md, and follow its instructions when they apply. Use supporting files for additional detail. This server is read-only; skill changes are managed through the HTTP API.",
+            "Discover and read reusable skills: task-specific instructions and reference files for agents. Search for a skill relevant to the current task, read its SKILL.md, and follow its instructions when they apply. Use supporting files for additional detail.",
         )
     }
 
