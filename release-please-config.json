@@ -3,9 +3,10 @@
   "release-type": "rust",
   "include-component-in-tag": false,
   "packages": {
-    ".": {
+    "crates/skills-mcp": {
       "component": "skills-mcp",
       "extra-files": [
+        "Cargo.toml",
         "charts/skills-mcp/Chart.yaml"
       ]
     }
