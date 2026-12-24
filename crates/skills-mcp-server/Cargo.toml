@@ -20,4 +20,4 @@ tracing = "0.1.44"
 [dev-dependencies]
 async-trait = "=0.1.92"
 rmcp = { version = "=3.16.0", default-features = false, features = ["base64", "client", "server", "macros"] }
-tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "sync", "io-util"] }
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync", "io-util"] }
