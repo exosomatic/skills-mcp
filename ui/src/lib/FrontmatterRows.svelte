@@ -12,8 +12,25 @@
 		return Math.min(8, Math.max(1, lines));
 	}
 
-	function add() {
-		rows = [...rows, newRow()];
+	const commonFields = [
+		{ key: 'license', value: '' },
+		{ key: 'compatibility', value: '' },
+		{ key: 'allowed-tools', value: '' },
+		{ key: 'metadata', value: '{}' },
+	];
+
+	function add(key = '') {
+		const row = newRow();
+		row.key = key;
+		if (key === 'metadata') {
+			row.value = '{}';
+			row.json = true;
+		}
+		rows = [...rows, row];
+	}
+
+	function addCommonField(key: string) {
+		if (!rows.some((row) => row.key === key)) add(key);
 	}
 
 	function remove(id: number) {
@@ -67,7 +84,14 @@
 		</div>
 	{/each}
 
-	<button type="button" class="add" onclick={add}>+ Add field</button>
+	<div class="add-fields">
+		<button type="button" class="add" onclick={() => add()}>+ Add custom field</button>
+		{#each commonFields.filter((field) => !rows.some((row) => row.key === field.key)) as field (field.key)}
+			<button type="button" class="add" onclick={() => addCommonField(field.key)}>
+				+ {field.key}
+			</button>
+		{/each}
+	</div>
 </div>
 
 <style>
@@ -121,6 +145,11 @@
 	}
 	.spacer {
 		width: 4rem;
+	}
+	.add-fields {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 	}
 	.add {
 		justify-self: start;
