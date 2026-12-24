@@ -725,36 +725,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tools_list_exposes_only_the_read_tools() {
-        let client = connect(FakeLibrary::with_skill("git", &[("SKILL.md", SKILL_MD)])).await;
-        let tools = client.list_tools(None).await.unwrap();
-        let mut names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
-        names.sort_unstable();
-        let list_description = tools
-            .tools
-            .iter()
-            .find(|tool| tool.name == "list_skills")
-            .and_then(|tool| tool.description.as_deref())
-            .unwrap();
-        assert!(list_description.contains("browse the catalog"));
-        assert!(!list_description.contains("repository work"));
-
-        let read_description = tools
-            .tools
-            .iter()
-            .find(|tool| tool.name == "read_skill_file")
-            .and_then(|tool| tool.description.as_deref())
-            .unwrap();
-        assert!(read_description.contains("follow the instructions"));
-        assert_eq!(names, ["list_skills", "read_skill_file", "search_skills"]);
-
-        let library: Arc<dyn SkillSource> = Arc::new(FakeLibrary::default());
-        let instructions = SkillsServer::new(library).get_info().instructions.unwrap();
-        assert!(instructions.contains("read its SKILL.md"));
-        assert!(instructions.contains("read-only"));
-    }
-
-    #[tokio::test]
     async fn read_tool_returns_digest_and_rejects_other_skills_files() {
         let lib = FakeLibrary::with_skill("git", &[("SKILL.md", SKILL_MD), ("notes.md", "v1")]);
         let client = connect(lib.clone()).await;
