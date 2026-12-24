@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "rust",
+  "include-component-in-tag": false,
+  "packages": {
+    ".": {
+      "component": "skills-mcp",
+      "extra-files": [
+        "charts/skills-mcp/Chart.yaml"
+      ]
+    }
+  }
+}
