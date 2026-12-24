@@ -28,4 +28,4 @@ tracing = "0.1.44"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync"] }

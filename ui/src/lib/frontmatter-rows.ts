@@ -13,6 +13,7 @@ export type Collected = { fields: Record<string, unknown> } | { error: string };
 let nextId = 0;
 
 const rank = (key: string) => (key === 'name' ? 0 : key === 'description' ? 1 : 2);
+const characterCount = (value: string) => value.match(/[\s\S]/gu)?.length ?? 0;
 
 /** Rows for existing fields. `name` is locked: it always follows the skill's path. */
 export function rowsFrom(fields: Record<string, unknown>): Row[] {
@@ -88,6 +89,7 @@ export function collectRows(rows: Row[], skillName: string): Collected {
 				(value === null ||
 					typeof value !== 'object' ||
 					Array.isArray(value) ||
+					Object.keys(value).some((item) => !item) ||
 					Object.values(value).some((item) => typeof item !== 'string'))
 			) {
 				return { error: 'metadata must be a mapping of string keys to string values.' };
@@ -105,14 +107,20 @@ export function collectRows(rows: Row[], skillName: string): Collected {
 	if (typeof out.name !== 'string' || out.name.trim() === '') {
 		return { error: 'name is required.' };
 	}
-	if (out.name.length > 64) return { error: 'name must be 64 characters or fewer.' };
+	if (characterCount(out.name) > 64) return { error: 'name must be 64 characters or fewer.' };
+	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(out.name)) {
+		return { error: 'name must use lowercase letters, digits, and single hyphens.' };
+	}
 	if (typeof out.description !== 'string' || out.description.trim() === '') {
 		return { error: 'description is required.' };
 	}
-	if (typeof out.description === 'string' && out.description.length > 1024) {
+	if (typeof out.description === 'string' && characterCount(out.description) > 1024) {
 		return { error: 'description must be 1024 characters or fewer.' };
 	}
-	if (typeof out.compatibility === 'string' && out.compatibility.length > 500) {
+	if (typeof out.compatibility === 'string' && !out.compatibility.trim()) {
+		return { error: 'compatibility cannot be empty.' };
+	}
+	if (typeof out.compatibility === 'string' && characterCount(out.compatibility) > 500) {
 		return { error: 'compatibility must be 500 characters or fewer.' };
 	}
 	return { fields: out };

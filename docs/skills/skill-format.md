@@ -40,19 +40,36 @@ Instructions for the agent go here.
 
 | Field | Rule |
 |-------|------|
-| `name` | Required, non-empty, at most 64 characters. Must equal the skill's last path segment (`refunds` above). |
-| `description` | Required, non-empty, at most 1024 characters. Shown to agents when they list skills. |
-| `license` | Optional string. |
-| `compatibility` | Optional string, at most 500 characters. |
-| `allowed-tools` | Optional space-delimited string of tool names. |
-| `metadata` | Optional mapping of string keys to string values. |
-| other keys | Kept as written and returned in listings. |
+| `name` | Required, 1–64 characters. Lowercase ASCII letters, digits and single hyphens only; no leading/trailing or consecutive hyphens. Must equal the skill's last path segment. |
+| `description` | Required, 1–1024 characters. Should say what the skill does and when to use it; shown to agents in listings. |
+| `license` | Optional string: a license name or reference to a bundled license file. |
+| `compatibility` | Optional, 1–500 character string describing environment requirements. |
+| `metadata` | Optional mapping of non-empty string keys to string values. |
+| `allowed-tools` | Optional space-separated string of pre-approved tools (experimental; consumers may ignore it). |
+| other keys | Preserved and returned in listings; no validation beyond YAML/JSON representability. |
 
-The web editor provides dedicated controls for these optional fields and checks their types before saving.
-Custom fields can use any YAML-compatible value.
+The web editor provides dedicated controls for the optional fields above and checks their types before saving. Custom fields can use any YAML-compatible value.
 
-A leading byte-order mark is allowed. The frontmatter must be a YAML mapping of at most 16 KiB. Duplicate
-keys and YAML merge keys (`<<`) are rejected, so each key has exactly one value.
+A leading byte-order mark is allowed. Frontmatter must be a YAML mapping of at most 16 KiB. Duplicate
+keys and YAML merge keys (`<<`) are rejected. The closing delimiter must be a line containing `---`.
+The body is stored as Markdown without further validation.
+
+## Agent Skills specification coverage
+
+The parser enforces the required frontmatter fields and the optional field types/limits above. The
+following parts of the upstream specification are guidance or client behavior, not server-enforced
+format rules: descriptions should include task-trigger keywords; `allowed-tools` is experimental;
+body content has no prescribed structure; and the suggested `scripts/`, `references/`, and `assets/`
+layouts, progressive-disclosure/token recommendations, and one-level-deep relative references are not
+validated. skills-mcp stores and serves these files but does not interpret Markdown links or execute
+scripts. The upstream recommendation to validate with `skills-ref` is not currently part of this
+project's write path.
+
+There is also a deliberate path-policy mismatch: skills-mcp currently permits `_` and `.` in path
+segments, whereas the spec's skill `name` permits only lowercase letters, digits, and hyphens. Since
+`name` must match the final path segment, names using those extra characters cannot pass frontmatter
+validation. Tightening path validation (or changing existing path conventions) is a compatibility
+change and should be handled separately; this is a known item to resolve for full spec compatibility.
 
 ## Paths
 

@@ -4,6 +4,23 @@
 	/** The field rows of a frontmatter form. The parent owns `rows` and turns them into fields. */
 	let { rows = $bindable(), skillName }: { rows: Row[]; skillName: string } = $props();
 
+	const guidance: Record<string, string> = {
+		description: 'What the skill does and when an agent should use it. Up to 1024 characters.',
+		license: 'License name or a reference to a bundled license file.',
+		compatibility:
+			'Optional environment requirements, such as products, packages, or network access. Up to 500 characters.',
+		metadata: 'Optional mapping of non-empty string keys to string values.',
+		'allowed-tools':
+			'Space-separated pre-approved tool names. Experimental; clients may ignore this.',
+	};
+
+	const placeholders: Record<string, string> = {
+		description: 'Describe the task and when to use this skill',
+		license: 'MIT or LICENSE.txt',
+		compatibility: 'Requires git and network access',
+		'allowed-tools': 'Type a tool name, then press Enter',
+	};
+
 	/** Enough lines to show the value without scrolling, counting wrapped lines at about 70 characters. */
 	function rowsFor(value: string): number {
 		const lines = value
@@ -71,14 +88,23 @@
 		row.metadataEntries = (row.metadataEntries ?? []).filter((_, i) => i !== index);
 	}
 
+	function characterCount(value: string): number {
+		return value.match(/[\\s\\S]/gu)?.length ?? 0;
+	}
+
 	function fieldHint(row: Row): string {
-		if (row.key === 'name' && skillName.length > 64) return 'Name must be 64 characters or fewer.';
+		if (row.key === 'name' && characterCount(skillName) > 64)
+			return 'Name must be 64 characters or fewer.';
+		if (row.key === 'name' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skillName)) {
+			return 'Name must use lowercase letters, digits, and single hyphens.';
+		}
 		if (row.key === 'description') {
 			if (!row.value.trim()) return 'Required.';
-			if (row.value.length > 1024) return `${row.value.length}/1024 characters`;
+			if (characterCount(row.value) > 1024) return `${characterCount(row.value)}/1024 characters`;
 		}
-		if (row.key === 'compatibility' && row.value.length > 500) {
-			return `${row.value.length}/500 characters`;
+		if (row.key === 'compatibility' && !row.value.trim()) return 'Cannot be empty.';
+		if (row.key === 'compatibility' && characterCount(row.value) > 500) {
+			return `${characterCount(row.value)}/500 characters`;
 		}
 		if (row.key === 'metadata' && !row.metadataEntries) {
 			return 'Metadata must be a mapping of string keys to string values.';
@@ -112,10 +138,10 @@
 				{#if (row.key === 'license' || row.key === 'compatibility') && !row.locked && !row.json}
 					<input
 						bind:value={row.value}
-						maxlength={row.key === 'compatibility' ? 500 : undefined}
 						aria-label={`Value of ${row.key}`}
-						placeholder={row.key === 'license' ? 'e.g. MIT' : 'e.g. Requires a POSIX shell'}
+						placeholder={placeholders[row.key] ?? 'Value'}
 					/>
+					<span class="hint">{guidance[row.key]}</span>
 				{:else if row.key === 'metadata' && row.metadataEntries}
 					<div class="metadata-list">
 						{#each row.metadataEntries as entry, index (index)}
@@ -147,7 +173,7 @@
 					<button type="button" class="add" onclick={() => addMetadata(row)}>
 						+ Add metadata entry
 					</button>
-					<span class="hint">Metadata values are strings.</span>
+					<span class="hint">{guidance.metadata}</span>
 				{:else if row.key === 'allowed-tools' && !row.locked}
 					<div class="tool-list">
 						{#each toolNames(row.value) as tool (tool)}
@@ -164,25 +190,25 @@
 						{/each}
 					</div>
 					<input
-						placeholder="Type a tool name, then press Enter"
+						placeholder={placeholders['allowed-tools']}
 						aria-label="Add an allowed tool"
 						onkeydown={(event) => addTools(row, event)}
 					/>
-					<span class="hint">Space-delimited in frontmatter. Tool names are free-form.</span>
+					<span class="hint">{guidance['allowed-tools']}</span>
 				{:else}
 					<textarea
 						value={row.locked ? skillName : row.value}
+						placeholder={placeholders[row.key] ?? (row.json ? 'Enter a JSON value' : 'Value')}
 						oninput={(event) => (row.value = event.currentTarget.value)}
 						rows={rowsFor(row.locked ? skillName : row.value)}
-						maxlength={row.key === 'description' ? 1024 : undefined}
 						readonly={row.locked}
 						class={row.json ? 'mono' : undefined}
 						aria-label={`Value of ${row.key || 'new field'}`}></textarea>
-					{#if row.locked}<span class="hint">From the skill's path</span>{:else if row.json}<span
-							class="hint"
-						>
-							JSON value
-						</span>{/if}
+					{#if row.locked}<span class="hint">
+							From the skill's path
+						</span>{:else if guidance[row.key]}<span class="hint">
+							{guidance[row.key]}
+						</span>{:else if row.json}<span class="hint"> JSON value </span>{/if}
 				{/if}
 				{#if fieldHint(row)}<span class="field-hint error">{fieldHint(row)}</span>{/if}
 			</div>
