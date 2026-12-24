@@ -1,13 +1,32 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "release-type": "rust",
+  "release-type": "simple",
   "include-component-in-tag": false,
+  "version-file": "version.txt",
   "packages": {
-    "crates/skills-mcp": {
+    ".": {
       "component": "skills-mcp",
       "extra-files": [
-        "Cargo.toml",
-        "charts/skills-mcp/Chart.yaml"
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'skills-auth' || @.name.value == 'skills-core' || @.name.value == 'skills-mcp' || @.name.value == 'skills-mcp-server' || @.name.value == 'skills-store')].version"
+        },
+        {
+          "type": "yaml",
+          "path": "charts/skills-mcp/Chart.yaml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "yaml",
+          "path": "charts/skills-mcp/Chart.yaml",
+          "jsonpath": "$.appVersion"
+        }
       ]
     }
   }
