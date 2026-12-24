@@ -11,6 +11,7 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+		"test": "node --experimental-strip-types --test test/*.test.mjs",
 		"lint": "oxlint --type-aware --tsconfig ./tsconfig.json --deny-warnings src",
 		"fmt": "oxfmt .",
 		"fmt:check": "oxfmt --check .",

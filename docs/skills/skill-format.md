@@ -48,6 +48,8 @@ Instructions for the agent go here.
 | `allowed-tools` | Optional space-separated string of pre-approved tools (experimental; consumers may ignore it). |
 | other keys | Preserved and returned in listings; no validation beyond YAML/JSON representability. |
 
+The web editor provides dedicated controls for the optional fields above and checks their types before saving. Custom fields can use any YAML-compatible value.
+
 A leading byte-order mark is allowed. Frontmatter must be a YAML mapping of at most 16 KiB. Duplicate
 keys and YAML merge keys (`<<`) are rejected. The closing delimiter must be a line containing `---`.
 The body is stored as Markdown without further validation.

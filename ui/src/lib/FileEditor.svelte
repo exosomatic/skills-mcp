@@ -31,6 +31,11 @@
 	);
 	let typed = $state<string | null>(null);
 	const content = $derived(typed ?? saved);
+	// The newline immediately after the closing frontmatter delimiter is structural, not body text.
+	// Keep it in the saved content, but don't show it as an empty first line in the editor.
+	const editorContent = $derived(
+		isSkillMd && content.startsWith('\n') ? content.slice(1) : content,
+	);
 	const dirty = $derived(content !== saved);
 
 	let busy = $state(false);
@@ -127,8 +132,12 @@
 	<form class="panel editor" onsubmit={save}>
 		<textarea
 			class="code"
-			value={content}
-			oninput={(event) => (typed = event.currentTarget.value)}
+			value={editorContent}
+			oninput={(event) =>
+				(typed =
+					isSkillMd && saved.startsWith('\n')
+						? `\n${event.currentTarget.value}`
+						: event.currentTarget.value)}
 			disabled={busy}
 			spellcheck="false"></textarea>
 		<footer>

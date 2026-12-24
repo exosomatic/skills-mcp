@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { stringify } from 'yaml';
 	import { untrack } from 'svelte';
 	import { ApiError } from '#lib/api/client';
 	import FrontmatterRows from '#lib/FrontmatterRows.svelte';
@@ -19,6 +20,7 @@
 	let rows = $state<Row[]>(untrack(() => rowsFrom(fields)));
 	let saving = $state(false);
 	let error = $state('');
+	const preview = $derived(collectRows(rows, skillName));
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
@@ -47,6 +49,14 @@
 
 	<div class="body">
 		<FrontmatterRows bind:rows {skillName} />
+		<details class="preview">
+			<summary>Preview generated YAML</summary>
+			{#if 'fields' in preview}
+				<pre class="code">{stringify(preview.fields, { lineWidth: 0 }).trimEnd()}</pre>
+			{:else}
+				<p class="hint">Complete the fields to preview valid YAML: {preview.error}</p>
+			{/if}
+		</details>
 	</div>
 
 	<footer>
@@ -69,6 +79,22 @@
 	}
 	.body {
 		padding: 1rem 1.25rem 1.25rem;
+	}
+	.preview {
+		margin-top: 1.25rem;
+		border-top: 1px solid var(--border);
+		padding-top: 0.85rem;
+	}
+	.preview summary {
+		cursor: pointer;
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+	.preview pre {
+		margin-top: 0.75rem;
+		padding: 0.85rem;
+		overflow-x: auto;
+		white-space: pre-wrap;
 	}
 	footer {
 		display: flex;
