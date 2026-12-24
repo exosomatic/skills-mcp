@@ -43,11 +43,22 @@ export function collectRows(rows: Row[], skillName: string): Collected {
 		if (row.locked) {
 			out[key] = skillName;
 		} else if (row.json) {
+			let value: unknown;
 			try {
-				out[key] = JSON.parse(row.value);
+				value = JSON.parse(row.value);
 			} catch {
 				return { error: `"${key}" must be valid JSON.` };
 			}
+			if (
+				key === 'metadata' &&
+				(value === null ||
+					typeof value !== 'object' ||
+					Array.isArray(value) ||
+					Object.values(value).some((item) => typeof item !== 'string'))
+			) {
+				return { error: 'metadata must be a mapping of string keys to string values.' };
+			}
+			out[key] = value;
 		} else {
 			out[key] = row.value;
 		}

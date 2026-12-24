@@ -36,6 +36,25 @@
 	function remove(id: number) {
 		rows = rows.filter((row) => row.id !== id);
 	}
+
+	function toolNames(value: string): string[] {
+		return [...new Set(value.split(/[\s,]+/).filter(Boolean))];
+	}
+
+	function addTools(row: Row, event: KeyboardEvent) {
+		if (event.key !== 'Enter' && event.key !== ',') return;
+		event.preventDefault();
+		const input = event.currentTarget as HTMLInputElement;
+		const additions = toolNames(input.value);
+		row.value = [...new Set([...toolNames(row.value), ...additions])].join(' ');
+		input.value = '';
+	}
+
+	function removeTool(row: Row, tool: string) {
+		row.value = toolNames(row.value)
+			.filter((name) => name !== tool)
+			.join(' ');
+	}
 </script>
 
 <div class="rows">
@@ -54,20 +73,47 @@
 				{/if}
 			</div>
 			<div class="value">
-				<textarea
-					value={row.locked ? skillName : row.value}
-					oninput={(event) => (row.value = event.currentTarget.value)}
-					rows={rowsFor(row.locked ? skillName : row.value)}
-					readonly={row.locked}
-					class={row.json ? 'mono' : undefined}
-					aria-label={`Value of ${row.key || 'new field'}`}></textarea>
-				<div class="value-meta">
-					{#if row.locked}
-						<span class="hint">From the skill's path</span>
-					{:else if row.json}
-						<span class="hint">JSON value</span>
-					{/if}
-				</div>
+				{#if (row.key === 'license' || row.key === 'compatibility') && !row.locked}
+					<input
+						bind:value={row.value}
+						aria-label={`Value of ${row.key}`}
+						placeholder={row.key === 'license' ? 'e.g. MIT' : 'e.g. Requires a POSIX shell'}
+					/>
+				{:else if row.key === 'allowed-tools' && !row.locked}
+					<div class="tool-list">
+						{#each toolNames(row.value) as tool (tool)}
+							<span class="tool-chip">
+								{tool}
+								<button
+									type="button"
+									onclick={() => removeTool(row, tool)}
+									aria-label={`Remove ${tool}`}
+								>
+									×
+								</button>
+							</span>
+						{/each}
+					</div>
+					<input
+						placeholder="Type a tool name, then press Enter"
+						aria-label="Add an allowed tool"
+						onkeydown={(event) => addTools(row, event)}
+					/>
+					<span class="hint">Space-delimited in frontmatter. Tool names are free-form.</span>
+				{:else}
+					<textarea
+						value={row.locked ? skillName : row.value}
+						oninput={(event) => (row.value = event.currentTarget.value)}
+						rows={rowsFor(row.locked ? skillName : row.value)}
+						readonly={row.locked}
+						class={row.json ? 'mono' : undefined}
+						aria-label={`Value of ${row.key || 'new field'}`}></textarea>
+					{#if row.locked}<span class="hint">From the skill's path</span>{:else if row.json}<span
+							class="hint"
+						>
+							JSON value
+						</span>{/if}
+				{/if}
 			</div>
 			{#if row.locked}
 				<span class="spacer" aria-hidden="true"></span>
@@ -123,6 +169,27 @@
 		display: grid;
 		gap: 0.3rem;
 		min-width: 0;
+	}
+	.tool-list {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	.tool-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.2rem 0.45rem;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		font-family: var(--mono);
+		font-size: 0.85rem;
+	}
+	.tool-chip button {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--muted);
 	}
 	textarea {
 		resize: vertical;
