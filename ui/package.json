@@ -24,7 +24,7 @@
 	"devDependencies": {
 		"@sveltejs/adapter-static": "4.0.1",
 		"@sveltejs/kit": "3.5.3",
-		"@sveltejs/vite-plugin-svelte": "7.3.3",
+		"@sveltejs/vite-plugin-svelte": "7.4.0",
 		"openapi-typescript": "7.13.0",
 		"oxfmt": "0.83.0",
 		"oxlint": "1.98.0",
