@@ -25,6 +25,7 @@
 		if (key === 'metadata') {
 			row.value = '{}';
 			row.json = true;
+			row.metadataEntries = [];
 		}
 		rows = [...rows, row];
 	}
@@ -55,6 +56,41 @@
 			.filter((name) => name !== tool)
 			.join(' ');
 	}
+
+	function updateMetadata(row: Row, index: number, field: 'key' | 'value', value: string) {
+		if (!row.metadataEntries) return;
+		row.metadataEntries[index] = { ...row.metadataEntries[index], [field]: value };
+		row.metadataEntries = [...row.metadataEntries];
+	}
+
+	function addMetadata(row: Row) {
+		row.metadataEntries = [...(row.metadataEntries ?? []), { key: '', value: '' }];
+	}
+
+	function removeMetadata(row: Row, index: number) {
+		row.metadataEntries = (row.metadataEntries ?? []).filter((_, i) => i !== index);
+	}
+
+	function fieldHint(row: Row): string {
+		if (row.key === 'name' && skillName.length > 64) return 'Name must be 64 characters or fewer.';
+		if (row.key === 'description') {
+			if (!row.value.trim()) return 'Required.';
+			if (row.value.length > 1024) return `${row.value.length}/1024 characters`;
+		}
+		if (row.key === 'compatibility' && row.value.length > 500) {
+			return `${row.value.length}/500 characters`;
+		}
+		if (row.key === 'metadata' && !row.metadataEntries) {
+			return 'Metadata must be a mapping of string keys to string values.';
+		}
+		if (row.key === 'metadata' && row.metadataEntries) {
+			const keys = row.metadataEntries.map((entry) => entry.key.trim()).filter(Boolean);
+			if (keys.length !== new Set(keys).size) return 'Metadata keys must be unique.';
+			if (row.metadataEntries.some((entry) => !entry.key.trim()))
+				return 'Metadata keys cannot be empty.';
+		}
+		return '';
+	}
 </script>
 
 <div class="rows">
@@ -73,12 +109,45 @@
 				{/if}
 			</div>
 			<div class="value">
-				{#if (row.key === 'license' || row.key === 'compatibility') && !row.locked}
+				{#if (row.key === 'license' || row.key === 'compatibility') && !row.locked && !row.json}
 					<input
 						bind:value={row.value}
+						maxlength={row.key === 'compatibility' ? 500 : undefined}
 						aria-label={`Value of ${row.key}`}
 						placeholder={row.key === 'license' ? 'e.g. MIT' : 'e.g. Requires a POSIX shell'}
 					/>
+				{:else if row.key === 'metadata' && row.metadataEntries}
+					<div class="metadata-list">
+						{#each row.metadataEntries as entry, index (index)}
+							<div class="metadata-entry">
+								<input
+									value={entry.key}
+									oninput={(event) => updateMetadata(row, index, 'key', event.currentTarget.value)}
+									placeholder="Key"
+									aria-label="Metadata key"
+								/>
+								<input
+									value={entry.value}
+									oninput={(event) =>
+										updateMetadata(row, index, 'value', event.currentTarget.value)}
+									placeholder="String value"
+									aria-label="Metadata value"
+								/>
+								<button
+									type="button"
+									class="ghost"
+									onclick={() => removeMetadata(row, index)}
+									aria-label="Remove metadata entry"
+								>
+									×
+								</button>
+							</div>
+						{/each}
+					</div>
+					<button type="button" class="add" onclick={() => addMetadata(row)}>
+						+ Add metadata entry
+					</button>
+					<span class="hint">Metadata values are strings.</span>
 				{:else if row.key === 'allowed-tools' && !row.locked}
 					<div class="tool-list">
 						{#each toolNames(row.value) as tool (tool)}
@@ -105,6 +174,7 @@
 						value={row.locked ? skillName : row.value}
 						oninput={(event) => (row.value = event.currentTarget.value)}
 						rows={rowsFor(row.locked ? skillName : row.value)}
+						maxlength={row.key === 'description' ? 1024 : undefined}
 						readonly={row.locked}
 						class={row.json ? 'mono' : undefined}
 						aria-label={`Value of ${row.key || 'new field'}`}></textarea>
@@ -114,6 +184,7 @@
 							JSON value
 						</span>{/if}
 				{/if}
+				{#if fieldHint(row)}<span class="field-hint error">{fieldHint(row)}</span>{/if}
 			</div>
 			{#if row.locked}
 				<span class="spacer" aria-hidden="true"></span>

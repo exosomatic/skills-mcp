@@ -5,6 +5,7 @@ export type Row = {
 	value: string;
 	json: boolean;
 	locked: boolean;
+	metadataEntries?: { key: string; value: string }[];
 };
 
 export type Collected = { fields: Record<string, unknown> } | { error: string };
@@ -19,12 +20,24 @@ export function rowsFrom(fields: Record<string, unknown>): Row[] {
 		.sort(([a], [b]) => rank(a) - rank(b))
 		.map(([key, value]) => {
 			const json = typeof value !== 'string';
+			const metadataEntries =
+				key === 'metadata' &&
+				value !== null &&
+				typeof value === 'object' &&
+				!Array.isArray(value) &&
+				Object.values(value).every((entryValue) => typeof entryValue === 'string')
+					? Object.entries(value).map(([entryKey, entryValue]) => ({
+							key: entryKey,
+							value: String(entryValue),
+						}))
+					: undefined;
 			return {
 				id: nextId++,
 				key,
 				value: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
 				json,
 				locked: key === 'name',
+				metadataEntries,
 			};
 		});
 }
@@ -36,12 +49,33 @@ export function newRow(): Row {
 /** Turns the rows into frontmatter, checking what the form can check before saving. */
 export function collectRows(rows: Row[], skillName: string): Collected {
 	const out: Record<string, unknown> = {};
+	const setField = (key: string, value: unknown) => {
+		Object.defineProperty(out, key, {
+			value,
+			enumerable: true,
+			configurable: true,
+			writable: true,
+		});
+	};
 	for (const row of rows) {
 		const key = row.key.trim();
 		if (!key) return { error: 'Every field needs a name.' };
-		if (key in out) return { error: `"${key}" is listed more than once.` };
+		if (Object.hasOwn(out, key)) return { error: `"${key}" is listed more than once.` };
 		if (row.locked) {
-			out[key] = skillName;
+			setField(key, skillName);
+		} else if (key === 'metadata' && row.metadataEntries) {
+			const metadata: Record<string, string> = {};
+			for (const entry of row.metadataEntries) {
+				const entryKey = entry.key.trim();
+				if (!entryKey) return { error: 'Metadata keys cannot be empty.' };
+				if (Object.hasOwn(metadata, entryKey)) {
+					return { error: `Metadata key "${entryKey}" is listed more than once.` };
+				}
+				metadata[entryKey] = entry.value;
+			}
+			setField(key, metadata);
+		} else if (key === 'metadata' && !row.json) {
+			return { error: 'metadata must be a mapping of string keys to string values.' };
 		} else if (row.json) {
 			let value: unknown;
 			try {
@@ -58,13 +92,28 @@ export function collectRows(rows: Row[], skillName: string): Collected {
 			) {
 				return { error: 'metadata must be a mapping of string keys to string values.' };
 			}
-			out[key] = value;
+			setField(key, value);
 		} else {
-			out[key] = row.value;
+			setField(key, row.value);
 		}
 	}
+	for (const key of ['name', 'description', 'license', 'compatibility', 'allowed-tools']) {
+		if (out[key] !== undefined && typeof out[key] !== 'string') {
+			return { error: `"${key}" must be a string.` };
+		}
+	}
+	if (typeof out.name !== 'string' || out.name.trim() === '') {
+		return { error: 'name is required.' };
+	}
+	if (out.name.length > 64) return { error: 'name must be 64 characters or fewer.' };
 	if (typeof out.description !== 'string' || out.description.trim() === '') {
 		return { error: 'description is required.' };
+	}
+	if (typeof out.description === 'string' && out.description.length > 1024) {
+		return { error: 'description must be 1024 characters or fewer.' };
+	}
+	if (typeof out.compatibility === 'string' && out.compatibility.length > 500) {
+		return { error: 'compatibility must be 500 characters or fewer.' };
 	}
 	return { fields: out };
 }

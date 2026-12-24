@@ -42,7 +42,14 @@ Instructions for the agent go here.
 |-------|------|
 | `name` | Required, non-empty, at most 64 characters. Must equal the skill's last path segment (`refunds` above). |
 | `description` | Required, non-empty, at most 1024 characters. Shown to agents when they list skills. |
+| `license` | Optional string. |
+| `compatibility` | Optional string, at most 500 characters. |
+| `allowed-tools` | Optional space-delimited string of tool names. |
+| `metadata` | Optional mapping of string keys to string values. |
 | other keys | Kept as written and returned in listings. |
+
+The web editor provides dedicated controls for these optional fields and checks their types before saving.
+Custom fields can use any YAML-compatible value.
 
 A leading byte-order mark is allowed. The frontmatter must be a YAML mapping of at most 16 KiB. Duplicate
 keys and YAML merge keys (`<<`) are rejected, so each key has exactly one value.
