@@ -155,7 +155,8 @@
 								<input
 									value={entry.value}
 									oninput={(event) =>
-										updateMetadata(row, index, 'value', event.currentTarget.value)}
+										updateMetadata(row, index, 'value', event.currentTarget.value)
+									}
 									placeholder="String value"
 									aria-label="Metadata value"
 								/>
@@ -203,12 +204,17 @@
 						rows={rowsFor(row.locked ? skillName : row.value)}
 						readonly={row.locked}
 						class={row.json ? 'mono' : undefined}
-						aria-label={`Value of ${row.key || 'new field'}`}></textarea>
-					{#if row.locked}<span class="hint">
-							From the skill's path
-						</span>{:else if guidance[row.key]}<span class="hint">
+						aria-label={`Value of ${row.key || 'new field'}`}
+					></textarea>
+					{#if row.locked}
+						<span class="hint">From the skill's path</span>
+					{:else if guidance[row.key]}
+						<span class="hint">
 							{guidance[row.key]}
-						</span>{:else if row.json}<span class="hint"> JSON value </span>{/if}
+						</span>
+					{:else if row.json}
+						<span class="hint">JSON value</span>
+					{/if}
 				{/if}
 				{#if fieldHint(row)}<span class="field-hint error">{fieldHint(row)}</span>{/if}
 			</div>
@@ -229,7 +235,11 @@
 
 	<div class="add-fields">
 		<button type="button" class="add" onclick={() => add()}>+ Add custom field</button>
-		{#each commonFields.filter((field) => !rows.some((row) => row.key === field.key)) as field (field.key)}
+		{#each
+			commonFields.filter(
+				(field) => !rows.some((row) => row.key === field.key),
+			) as field (field.key)
+		}
 			<button type="button" class="add" onclick={() => addCommonField(field.key)}>
 				+ {field.key}
 			</button>

@@ -53,16 +53,22 @@
 						<dd>
 							{#if key === 'allowed-tools' && typeof value === 'string' && value.trim()}
 								<div class="tokens">
-									{#each value.trim().split(/\s+/) as tool (tool)}<span class="token">
+									{#each value.trim().split(/\s+/) as tool (tool)}
+										<span class="token">
 											{tool}
-										</span>{/each}
+										</span>
+									{/each}
 								</div>
-							{:else if key === 'metadata' && value && typeof value === 'object' && !Array.isArray(value)}
+							{:else if
+								key === 'metadata' && value && typeof value === 'object' && !Array.isArray(value)
+							}
 								<dl class="metadata">
-									{#each Object.entries(value) as [metaKey, metaValue] (metaKey)}<div>
+									{#each Object.entries(value) as [metaKey, metaValue] (metaKey)}
+										<div>
 											<dt>{metaKey}</dt>
 											<dd>{String(metaValue)}</dd>
-										</div>{/each}
+										</div>
+									{/each}
 								</dl>
 							{:else if scalar(value) !== null}
 								{scalar(value)}
