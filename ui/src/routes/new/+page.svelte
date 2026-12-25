@@ -170,7 +170,8 @@ Describe the requests or situations where this skill applies.
 			</div>
 			<p class="hint">
 				{#if skillPath}
-					Created at <code>{skillPath}</code>. The last segment is written to <code>name</code> in SKILL.md.
+					Created at <code>{skillPath}</code>. The last segment is written to <code>name</code> in
+					SKILL.md.
 				{:else}
 					Use slashes to nest skills. The last segment is written to <code>name</code> in SKILL.md.
 				{/if}
@@ -224,7 +225,8 @@ Describe the requests or situations where this skill applies.
 					value={body}
 					oninput={(event) => (typedBody = event.currentTarget.value)}
 					aria-label="Markdown body"
-					required></textarea>
+					required
+				></textarea>
 				<p class="hint">
 					Replace the placeholders. You can add more files after the skill is created.
 				</p>

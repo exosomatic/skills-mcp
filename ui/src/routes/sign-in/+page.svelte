@@ -65,9 +65,8 @@
 
 		{#if !data.sessions}
 			<p class="small">
-				Browser sign-in is not set up on this server. An administrator sets <code>
-					AUTH_PUBLIC_URL
-				</code>
+				Browser sign-in is not set up on this server. An administrator sets
+				<code>AUTH_PUBLIC_URL</code>
 				to enable it.
 			</p>
 		{:else}

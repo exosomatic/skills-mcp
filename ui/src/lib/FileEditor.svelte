@@ -137,9 +137,11 @@
 				(typed =
 					isSkillMd && saved.startsWith('\n')
 						? `\n${event.currentTarget.value}`
-						: event.currentTarget.value)}
+						: event.currentTarget.value)
+			}
 			disabled={busy}
-			spellcheck="false"></textarea>
+			spellcheck="false"
+		></textarea>
 		<footer>
 			<div class="status small">
 				{#if dirty}
