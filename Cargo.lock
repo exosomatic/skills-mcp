@@ -2815,7 +2815,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skills-auth"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2834,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "skills-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "mime_guess",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "skills-mcp"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "skills-mcp-server"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2900,7 +2900,7 @@ dependencies = [
 
 [[package]]
 name = "skills-store"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "async-compression",
  "async-trait",
