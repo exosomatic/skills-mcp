@@ -64,7 +64,7 @@ impl PgSkillStore {
              strict_matches AS (SELECT path, ts_rank(search_document, query.terms) AS rank \
                                 FROM skills CROSS JOIN query \
                                 WHERE search_document @@ query.terms), \
-             fallback_matches AS (SELECT skills.path, count(DISTINCT terms.term)::float AS rank \
+             fallback_matches AS (SELECT skills.path, count(DISTINCT terms.term)::real AS rank \
                                   FROM skills CROSS JOIN LATERAL ( \
                                       SELECT DISTINCT plainto_tsquery('simple', word) AS term \
                                       FROM regexp_split_to_table($1, '[[:space:]]+') AS word \
