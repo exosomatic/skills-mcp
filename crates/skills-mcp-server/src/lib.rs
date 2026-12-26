@@ -249,6 +249,17 @@ impl SkillsServer {
                 Ok(summaries) => summaries,
                 Err(e) => return Ok(failure(internal_message(e))),
             };
+            let result_paths: Vec<&str> = page
+                .skills
+                .iter()
+                .map(|skill| skill.path.as_str())
+                .collect();
+            tracing::info!(
+                search.query = query,
+                search.result_count = page.skills.len(),
+                search.result_skill_paths = ?result_paths,
+                "MCP skill search completed"
+            );
             let text = if page.skills.is_empty() {
                 "No skills found.".to_string()
             } else {

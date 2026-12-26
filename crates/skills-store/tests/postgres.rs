@@ -146,6 +146,34 @@ async fn search_orders_by_relevance_and_pages_with_an_opaque_cursor() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Postgres; run with `just test-integration`"]
+async fn search_falls_back_to_partial_term_matches() {
+    let store = store().await;
+    let base = format!("it-search-fallback-{}", std::process::id());
+    let _cleanup = Cleanup::new(&store, &base);
+    let skill = format!("{base}/raise-pr");
+    store
+        .create_skill(
+            "test",
+            &skill,
+            files_with_description(&skill, "Raise a GitHub pull request."),
+        )
+        .await
+        .unwrap();
+
+    let results = store
+        .search_skills(
+            "raise create submit GitHub pull request PR workflow",
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(results.skills.len(), 1);
+    assert_eq!(results.skills[0].path, skill);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Postgres; run with `just test-integration`"]
 async fn delete_then_create_replaces_all_files() {
     let store = store().await;
     let path = format!("it-replace-{}", std::process::id());

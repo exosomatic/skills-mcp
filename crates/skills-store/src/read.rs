@@ -61,9 +61,21 @@ impl PgSkillStore {
             .unwrap_or((None, None));
         let mut matches: Vec<SearchPath> = diesel::sql_query(
             "WITH query AS (SELECT plainto_tsquery('simple', $1) AS terms), \
-             matches AS (SELECT path, ts_rank(search_document, query.terms) AS rank \
-                         FROM skills CROSS JOIN query \
-                         WHERE search_document @@ query.terms) \
+             strict_matches AS (SELECT path, ts_rank(search_document, query.terms) AS rank \
+                                FROM skills CROSS JOIN query \
+                                WHERE search_document @@ query.terms), \
+             fallback_matches AS (SELECT skills.path, count(DISTINCT terms.term)::real AS rank \
+                                  FROM skills CROSS JOIN LATERAL ( \
+                                      SELECT DISTINCT plainto_tsquery('simple', word) AS term \
+                                      FROM regexp_split_to_table($1, '[[:space:]]+') AS word \
+                                      WHERE plainto_tsquery('simple', word) <> ''::tsquery \
+                                  ) AS terms \
+                                  WHERE skills.search_document @@ terms.term \
+                                  GROUP BY skills.path), \
+             matches AS (SELECT path, rank FROM strict_matches \
+                         UNION ALL \
+                         SELECT path, rank FROM fallback_matches \
+                         WHERE NOT EXISTS (SELECT 1 FROM strict_matches)) \
              SELECT path, rank FROM matches \
              WHERE ($2 IS NULL OR rank < $2 OR (rank = $2 AND path > $3)) \
              ORDER BY rank DESC, path ASC LIMIT $4",
