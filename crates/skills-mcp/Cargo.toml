@@ -22,10 +22,10 @@ rmcp = { version = "3.12.1", default-features = false, features = ["base64", "se
 rust-embed = "8.14.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-skills-auth = { version = "0.1.0", path = "../skills-auth" }
-skills-core = { version = "0.1.0", path = "../skills-core" }
-skills-mcp-server = { version = "0.1.0", path = "../skills-mcp-server" }
-skills-store = { version = "0.1.0", path = "../skills-store" }
+skills-auth.workspace = true
+skills-core.workspace = true
+skills-mcp-server.workspace = true
+skills-store.workspace = true
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1.44"
