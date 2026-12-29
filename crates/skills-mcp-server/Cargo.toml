@@ -14,7 +14,7 @@ rmcp = { version = "3.12.1", default-features = false, features = ["base64", "se
 schemars = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-skills-core = { version = "0.1.0", path = "../skills-core" }
+skills-core.workspace = true
 tracing = "0.1.44"
 
 [dev-dependencies]
