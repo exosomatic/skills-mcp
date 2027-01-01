@@ -12,7 +12,7 @@ RUN pnpm run build
 
 # Build stage: compiles the release binary. libpq and OpenSSL are built statically
 # (pq-sys `bundled`), so the runtime image needs no shared libraries beyond glibc.
-FROM docker.io/library/rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
+FROM docker.io/library/rust:1.101.0-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS build
 WORKDIR /src
 # Compile the dependencies first, from stub sources, in a layer that stays cached while only
 # the workspace's own code changes. CI exports these layers (`cache: true`); a BuildKit cache
